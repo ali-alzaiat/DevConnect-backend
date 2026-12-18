@@ -69,11 +69,17 @@ export class SnippetService {
 
     const where: Prisma.SnippetWhereInput = {
       // Users only see snippets they created or that are shared with them;
-      // admins see everything
+      // admins see everything. Shared ids are fetched first because MySQL can't
+      // use the (creatorId, createdAt) index when the filter ORs with an EXISTS
+      // subquery; with a plain id list it merges both indexes instead of
+      // scanning the whole table.
       ...(userId && (await this.isAdmin(userId))
         ? {}
         : {
-            OR: [{ creatorId: userId }, { permissions: { some: { userId } } }],
+            OR: [
+              { creatorId: userId },
+              { id: { in: await this.sharedSnippetIds(userId) } },
+            ],
           }),
       ...(q
         ? {
@@ -124,6 +130,16 @@ export class SnippetService {
     this.logger.log(`Fetched ${data.length} snippets (Total: ${total})`);
 
     return res;
+  }
+
+  /** Ids of the snippets shared with the user through a permission row. */
+  private async sharedSnippetIds(userId?: number): Promise<number[]> {
+    if (!userId) return [];
+    const rows = await this.prisma.snippetPermission.findMany({
+      where: { userId },
+      select: { snippetId: true },
+    });
+    return rows.map((row) => row.snippetId);
   }
 
   private async isAdmin(userId?: number): Promise<boolean> {

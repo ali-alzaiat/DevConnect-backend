@@ -111,10 +111,18 @@ export class ProjectService {
 
     const where = {
       // Users only see projects they own or that are shared with them;
-      // admins see everything
+      // admins see everything. Shared ids are fetched first because MySQL can't
+      // use the (ownerId, createdAt) index when the filter ORs with an EXISTS
+      // subquery; with a plain id list it merges both indexes instead of
+      // scanning the whole table.
       ...((await this.isAdmin(userId))
         ? {}
-        : { OR: [{ ownerId: userId }, { permissions: { some: { userId } } }] }),
+        : {
+            OR: [
+              { ownerId: userId },
+              { id: { in: await this.sharedProjectIds(userId) } },
+            ],
+          }),
       ...(searchTerm
         ? {
             AND: [
@@ -161,6 +169,16 @@ export class ProjectService {
     );
     await this.cacheManager.set(cacheKey, res);
     return res;
+  }
+
+  /** Ids of the projects shared with the user through a permission row. */
+  private async sharedProjectIds(userId?: number): Promise<number[]> {
+    if (!userId) return [];
+    const rows = await this.prisma.projectPermission.findMany({
+      where: { userId },
+      select: { projectId: true },
+    });
+    return rows.map((row) => row.projectId);
   }
 
   private async isAdmin(userId: number): Promise<boolean> {

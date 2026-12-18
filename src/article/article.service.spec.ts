@@ -9,6 +9,7 @@ describe('ArticleService', () => {
   let prisma: {
     article: Record<string, jest.Mock>;
     user: Record<string, jest.Mock>;
+    articlePermission: Record<string, jest.Mock>;
   };
 
   let cacheManager: Record<string, jest.Mock>;
@@ -31,6 +32,9 @@ describe('ArticleService', () => {
             },
             user: {
               findUnique: jest.fn(),
+            },
+            articlePermission: {
+              findMany: jest.fn(),
             },
           },
         },
@@ -140,6 +144,42 @@ describe('ArticleService', () => {
       prisma.article.findFirst.mockResolvedValue(null);
       await expect(service.deleteArticle(1, 1)).rejects.toThrow(
         ForbiddenException,
+      );
+    });
+  });
+  describe('list filter', () => {
+    it('matches own or shared articles by id so MySQL can use the indexes', async () => {
+      prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      prisma.articlePermission.findMany.mockResolvedValue([
+        { articleId: 4 },
+        { articleId: 9 },
+      ]);
+      prisma.article.findMany.mockResolvedValue([]);
+      prisma.article.count.mockResolvedValue(0);
+
+      await service.getAllArticles(1, 10, undefined, 7);
+
+      expect(prisma.articlePermission.findMany).toHaveBeenCalledWith({
+        where: { userId: 7 },
+        select: { articleId: true },
+      });
+      expect(prisma.article.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { OR: [{ authorId: 7 }, { id: { in: [4, 9] } }] },
+        }),
+      );
+    });
+
+    it('skips the permission lookup for admins', async () => {
+      prisma.user.findUnique.mockResolvedValue({ role: 'ADMIN' });
+      prisma.article.findMany.mockResolvedValue([]);
+      prisma.article.count.mockResolvedValue(0);
+
+      await service.getAllArticles(1, 10, undefined, 7);
+
+      expect(prisma.articlePermission.findMany).not.toHaveBeenCalled();
+      expect(prisma.article.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {} }),
       );
     });
   });

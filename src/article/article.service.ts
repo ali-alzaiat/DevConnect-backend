@@ -69,11 +69,17 @@ export class ArticleService {
 
     const where: Prisma.ArticleWhereInput = {
       // Users only see articles they wrote or that are shared with them;
-      // admins see everything
+      // admins see everything. Shared ids are fetched first because MySQL can't
+      // use the (authorId, createdAt) index when the filter ORs with an EXISTS
+      // subquery; with a plain id list it merges both indexes instead of
+      // scanning the whole table.
       ...(userId && (await this.isAdmin(userId))
         ? {}
         : {
-            OR: [{ authorId: userId }, { permissions: { some: { userId } } }],
+            OR: [
+              { authorId: userId },
+              { id: { in: await this.sharedArticleIds(userId) } },
+            ],
           }),
       ...(q
         ? {
@@ -123,6 +129,16 @@ export class ArticleService {
     this.logger.log(`Fetched ${articles.length} articles (Total: ${total})`);
 
     return res;
+  }
+
+  /** Ids of the articles shared with the user through a permission row. */
+  private async sharedArticleIds(userId?: number): Promise<number[]> {
+    if (!userId) return [];
+    const rows = await this.prisma.articlePermission.findMany({
+      where: { userId },
+      select: { articleId: true },
+    });
+    return rows.map((row) => row.articleId);
   }
 
   private async isAdmin(userId?: number): Promise<boolean> {
