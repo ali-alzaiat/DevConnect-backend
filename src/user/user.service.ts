@@ -11,6 +11,10 @@ import { CreateUserDto } from './dto/create-user.dto';
 import * as bcrypt from 'bcrypt';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { UserResponseDTO } from './dto/user-response.dto';
+import {
+  PreferencesResponseDto,
+  UpdatePreferencesDto,
+} from './dto/preferences.dto';
 
 @Injectable()
 export class UserService {
@@ -27,7 +31,8 @@ export class UserService {
         name: createUserDto.name,
         preferences: {
           create: {
-            theme: 'light',
+            // New accounts follow the device until the user picks a theme.
+            theme: 'system',
             language: 'en',
           },
         },
@@ -182,6 +187,24 @@ export class UserService {
     });
     this.logger.log(`Updated user with id ${id}`);
     return user;
+  }
+
+  /**
+   * Saves the user's preferences. Users created before preferences existed
+   * have no row yet, so this creates one on first save.
+   */
+  async updatePreferences(
+    userId: number,
+    dto: UpdatePreferencesDto,
+  ): Promise<PreferencesResponseDto> {
+    const preferences = await this.prisma.userPreference.upsert({
+      where: { userId },
+      update: dto,
+      create: { userId, ...dto },
+      select: { theme: true, language: true },
+    });
+    this.logger.log(`Updated preferences for user with id ${userId}`);
+    return preferences;
   }
 
   async remove(id: number) {
