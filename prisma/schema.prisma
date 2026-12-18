@@ -104,6 +104,7 @@ model Task {
   dueDate     DateTime
   status      TaskStatus @default(TO_DO)
   priority    Priority   @default(MEDIUM)
+  type        TaskType   @default(FEATURE)
 
   // Relation to User
   assigneeId Int?
@@ -124,6 +125,13 @@ enum Priority {
   LOW
   MEDIUM
   HIGH
+}
+
+enum TaskType {
+  FEATURE
+  BUG
+  CHORE
+  DOCS
 }
 
 model Snippet {

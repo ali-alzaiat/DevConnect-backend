@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
   LoggerService,
@@ -6,8 +7,10 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { ProjectService } from './project.service';
+import { ProjectMemberService } from './project-member.service';
 import { CreateTaskDto } from './dto/create-task.dto';
-import { Task, TaskStatusEnum } from './entities/task.entity';
+import { Task } from './entities/task.entity';
+import { mapTaskToDTO, TASK_WITH_ASSIGNEE } from './project.utils';
 
 @Injectable()
 export class TaskService {
@@ -16,6 +19,7 @@ export class TaskService {
   constructor(
     private prisma: PrismaService,
     private projectService: ProjectService,
+    private projectMemberService: ProjectMemberService,
   ) {}
 
   /** Adds a task to a project the user owns, can edit, or administers */
@@ -34,6 +38,16 @@ export class TaskService {
 
     await this.projectService.assertCanModify(projectId, userId);
 
+    const assigneeId = createTaskDto.assigneeId ?? null;
+    if (
+      assigneeId !== null &&
+      !(await this.projectMemberService.isMember(projectId, assigneeId))
+    ) {
+      throw new BadRequestException([
+        'Assignee must be a member of this project',
+      ]);
+    }
+
     const [task] = await this.prisma.$transaction([
       this.prisma.task.create({
         data: {
@@ -42,8 +56,13 @@ export class TaskService {
           dueDate: createTaskDto.dueDate,
           status: createTaskDto.status,
           priority: createTaskDto.priority,
+          type: createTaskDto.type,
+          ...(assigneeId !== null && {
+            assignee: { connect: { id: assigneeId } },
+          }),
           project: { connect: { id: projectId } },
         },
+        ...TASK_WITH_ASSIGNEE,
       }),
       // Touch the project so it moves up in "recently updated" lists
       this.prisma.project.update({
@@ -54,12 +73,6 @@ export class TaskService {
     await this.projectService.invalidateProjectsCache();
 
     this.logger.log(`Created task ${task.id} in project ${projectId}`);
-    return {
-      id: task.id,
-      title: task.title,
-      description: task.description ?? undefined,
-      dueDate: task.dueDate,
-      status: task.status as TaskStatusEnum,
-    };
+    return mapTaskToDTO(task);
   }
 }

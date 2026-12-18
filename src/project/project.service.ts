@@ -11,7 +11,7 @@ import { UpdateProjectDto } from './dto/update-project.dto';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
-import { mapProjectToDTO } from './project.utils';
+import { mapProjectToDTO, TASK_WITH_ASSIGNEE } from './project.utils';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ProjectResponseDto } from './dto/project-response.dto';
@@ -71,12 +71,14 @@ export class ProjectService {
               description: task.description,
               dueDate: task.dueDate,
               status: task.status,
+              priority: task.priority,
+              type: task.type,
             })) || [],
         },
         owner: { connect: { id: user.userId } },
       },
       include: {
-        tasks: true,
+        tasks: TASK_WITH_ASSIGNEE,
         owner: { select: { id: true, name: true } },
       },
     });
@@ -136,7 +138,7 @@ export class ProjectService {
         orderBy: { [sortBy]: sortOrder },
         where,
         include: {
-          tasks: true,
+          tasks: TASK_WITH_ASSIGNEE,
           owner: { select: { id: true, name: true } },
         },
       }),
@@ -188,7 +190,7 @@ export class ProjectService {
             }),
       },
       include: {
-        tasks: true,
+        tasks: TASK_WITH_ASSIGNEE,
         owner: { select: { id: true, name: true } },
         permissions: { where: { userId } },
       },
@@ -270,6 +272,8 @@ export class ProjectService {
                 description: task.description,
                 status: task.status,
                 dueDate: task.dueDate,
+                priority: task.priority,
+                type: task.type,
               },
             }),
           ),
@@ -278,7 +282,12 @@ export class ProjectService {
         if (tasksToCreate.length > 0) {
           await tx.task.createMany({
             data: tasksToCreate.map((task) => ({
-              ...task,
+              title: task.title,
+              description: task.description,
+              dueDate: task.dueDate,
+              status: task.status,
+              priority: task.priority,
+              type: task.type,
               projectId: id,
             })),
           });
@@ -288,7 +297,7 @@ export class ProjectService {
       return tx.project.findUnique({
         where: { id },
         include: {
-          tasks: true,
+          tasks: TASK_WITH_ASSIGNEE,
           owner: { select: { id: true, name: true } },
         },
       });

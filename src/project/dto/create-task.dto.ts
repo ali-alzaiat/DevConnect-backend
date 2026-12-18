@@ -1,9 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Priority, TaskStatus } from '@prisma/client';
+import { Priority, TaskStatus, TaskType } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
   IsDate,
   IsEnum,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -40,4 +41,21 @@ export class CreateTaskDto {
   @IsOptional()
   @ApiProperty({ enum: Priority, enumName: 'Priority', required: false })
   priority?: Priority;
+
+  @IsEnum(TaskType, {
+    message: 'Type must be one of FEATURE, BUG, CHORE or DOCS',
+  })
+  @IsOptional()
+  @ApiProperty({ enum: TaskType, enumName: 'TaskType', required: false })
+  type?: TaskType;
+
+  @IsInt({ message: 'Assignee must be a user ID' })
+  @IsOptional()
+  @ApiProperty({
+    type: Number,
+    required: false,
+    nullable: true,
+    description: "A project member's user ID; leave empty for unassigned",
+  })
+  assigneeId?: number | null;
 }
