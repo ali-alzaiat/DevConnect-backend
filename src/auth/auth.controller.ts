@@ -19,6 +19,7 @@ import { LoginResponseDto } from './dto/login-response.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { MessageResponseDto } from './dto/message-response.dto';
+import { AuthThrottle } from 'src/common/throttler/auth-throttle.decorator';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -29,6 +30,7 @@ export class AuthController {
   ) {}
 
   @PublicRoute()
+  @AuthThrottle()
   @Post('/login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Login' })
@@ -42,6 +44,7 @@ export class AuthController {
   }
 
   @PublicRoute()
+  @AuthThrottle()
   @Post('signup')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Signup' })
@@ -51,6 +54,7 @@ export class AuthController {
   }
 
   @PublicRoute()
+  @AuthThrottle()
   @Post('forgot-password')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Request a password reset link by email' })
@@ -66,6 +70,7 @@ export class AuthController {
   }
 
   @PublicRoute()
+  @AuthThrottle()
   @Post('reset-password')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Set a new password using a reset token' })
