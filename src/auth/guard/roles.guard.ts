@@ -5,17 +5,13 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { PrismaService } from 'src/common/prisma/prisma.service';
 import { ROLES_KEY, AppRole } from '../decorator/roles.decorator';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
-  constructor(
-    private reflector: Reflector,
-    private prisma: PrismaService,
-  ) {}
+  constructor(private reflector: Reflector) {}
 
-  async canActivate(context: ExecutionContext): Promise<boolean> {
+  canActivate(context: ExecutionContext): boolean {
     // Resolve required roles from handler + controller
     const requiredRoles = this.reflector.getAllAndOverride<
       AppRole[] | undefined
@@ -27,21 +23,16 @@ export class RolesGuard implements CanActivate {
 
     const request = context
       .switchToHttp()
-      .getRequest<{ user?: { userId?: number } }>();
-    const userId = request.user?.userId;
+      .getRequest<{ user?: { userId?: number; role?: AppRole } }>();
+    const user = request.user;
 
-    if (!userId) {
+    if (!user?.userId) {
       throw new ForbiddenException('Access denied');
     }
 
-    // Role is resolved from the database so role changes take effect
-    // immediately, without waiting for the JWT to be refreshed.
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { role: true },
-    });
-
-    if (!user || !requiredRoles.includes(user.role as AppRole)) {
+    // The role comes from the access token, so a role change takes effect
+    // at the user's next token refresh.
+    if (!user.role || !requiredRoles.includes(user.role)) {
       throw new ForbiddenException('Insufficient permissions');
     }
 

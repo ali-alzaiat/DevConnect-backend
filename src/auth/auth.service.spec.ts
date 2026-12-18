@@ -94,6 +94,7 @@ describe('AuthService', () => {
       email: 'test@test.com',
       password: 'hashedPassword',
       name: 'Test User',
+      role: 'ADMIN',
     };
 
     it('should login successfully with correct credentials', async () => {
@@ -115,6 +116,11 @@ describe('AuthService', () => {
         refreshToken: { token: 'refresh-1', expiresAt: refreshExpiry },
       });
       expect(mockRefreshTokenService.issue).toHaveBeenCalledWith(1);
+      expect(mockJwtService.sign).toHaveBeenCalledWith({
+        sub: 1,
+        email: 'test@test.com',
+        role: 'ADMIN',
+      });
     });
 
     it('should throw UnauthorizedException if user is not found', async () => {
@@ -149,6 +155,7 @@ describe('AuthService', () => {
         id: 3,
         email: 'a@test.com',
         name: 'A',
+        role: 'USER',
       });
       mockJwtService.sign.mockReturnValue('new-access');
 
@@ -158,6 +165,7 @@ describe('AuthService', () => {
       expect(mockJwtService.sign).toHaveBeenCalledWith({
         sub: 3,
         email: 'a@test.com',
+        role: 'USER',
       });
       expect(result).toEqual({
         response: {
@@ -166,6 +174,30 @@ describe('AuthService', () => {
         },
         refreshToken: { token: 'refresh-2', expiresAt: refreshExpiry },
       });
+    });
+
+    it('signs the role the user has now, so a role change applies at refresh', async () => {
+      mockRefreshTokenService.rotate.mockResolvedValue({
+        userId: 3,
+        token: 'refresh-3',
+        expiresAt: refreshExpiry,
+      });
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 3,
+        email: 'a@test.com',
+        name: 'A',
+        role: 'ADMIN',
+      });
+
+      await service.refresh('refresh-2');
+
+      const [lookup] = mockPrisma.user.findUnique.mock.calls[0] as [
+        { select: Record<string, boolean> },
+      ];
+      expect(lookup.select.role).toBe(true);
+      expect(mockJwtService.sign).toHaveBeenCalledWith(
+        expect.objectContaining({ role: 'ADMIN' }),
+      );
     });
 
     it('rejects when the user no longer exists', async () => {

@@ -43,12 +43,7 @@ export class SnippetController {
     @CurrentUser() user: UserEntity,
     @Query('q') q?: string,
   ): Promise<PaginatedResponseDto<SnippetResponseDTO>> {
-    return await this.snippetService.getAllSnippets(
-      page,
-      limit,
-      q,
-      user.userId,
-    );
+    return await this.snippetService.getAllSnippets(page, limit, q, user);
   }
 
   @Get(':id')
@@ -60,7 +55,7 @@ export class SnippetController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: UserEntity,
   ): Promise<SnippetResponseDTO> {
-    return this.snippetService.getSnippetById(id, user.userId);
+    return this.snippetService.getSnippetById(id, user);
   }
 
   @Post()
@@ -83,7 +78,7 @@ export class SnippetController {
     @Body() updateSnippetDto: UpdateSnippetDto,
     @CurrentUser() user: UserEntity,
   ): Promise<SnippetResponseDTO> {
-    return this.snippetService.updateSnippet(id, updateSnippetDto, user.userId);
+    return this.snippetService.updateSnippet(id, updateSnippetDto, user);
   }
 
   @Delete(':id')
@@ -94,6 +89,6 @@ export class SnippetController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: UserEntity,
   ) {
-    return this.snippetService.deleteSnippet(id, user.userId);
+    return this.snippetService.deleteSnippet(id, user);
   }
 }

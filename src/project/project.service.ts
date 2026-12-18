@@ -18,6 +18,7 @@ import { ProjectResponseDto } from './dto/project-response.dto';
 import { ProjectListingFilter } from 'src/types/project-list-filters';
 import { ItemPermission } from 'src/types/item-permission';
 import { PermissionLevel } from '@prisma/client';
+import { AuthUser, isAdmin } from 'src/auth/auth-user';
 
 @Injectable()
 export class ProjectService {
@@ -89,8 +90,9 @@ export class ProjectService {
 
   async getAllProjects(
     filters: ProjectListingFilter,
-    userId: number,
+    user: AuthUser,
   ): Promise<PaginatedResponseDto<ProjectResponseDto>> {
+    const { userId } = user;
     const {
       page = 1,
       limit = 10,
@@ -112,7 +114,7 @@ export class ProjectService {
     const where = {
       // Users only see projects they own or that are shared with them;
       // admins see everything
-      ...((await this.isAdmin(userId))
+      ...(isAdmin(user)
         ? {}
         : { OR: [{ ownerId: userId }, { permissions: { some: { userId } } }] }),
       ...(searchTerm
@@ -163,19 +165,12 @@ export class ProjectService {
     return res;
   }
 
-  private async isAdmin(userId: number): Promise<boolean> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { role: true },
-    });
-    return user?.role === 'ADMIN';
-  }
-
   async getProjectById(
     id: number,
-    userId: number,
+    user: AuthUser,
   ): Promise<ProjectResponseDto> {
-    const admin = await this.isAdmin(userId);
+    const { userId } = user;
+    const admin = isAdmin(user);
     const project = await this.prisma.project.findFirst({
       where: {
         id,
@@ -207,9 +202,9 @@ export class ProjectService {
   }
 
   /** Throws unless the user owns the project, has EDIT access, or is an admin */
-  private async assertCanModify(id: number, userId: number) {
-    const admin = await this.isAdmin(userId);
-    if (admin) return;
+  private async assertCanModify(id: number, user: AuthUser) {
+    if (isAdmin(user)) return;
+    const { userId } = user;
     const project = await this.prisma.project.findFirst({
       where: {
         id,
@@ -227,7 +222,7 @@ export class ProjectService {
     }
   }
 
-  async update(id: number, updateProjectDto: UpdateProjectDto, userId: number) {
+  async update(id: number, updateProjectDto: UpdateProjectDto, user: AuthUser) {
     this.logger.log(`Updating project with ID: ${id}`);
 
     const existingProject = await this.prisma.project.findUnique({
@@ -238,7 +233,7 @@ export class ProjectService {
       throw new NotFoundException(`Project with ID ${id} not found`);
     }
 
-    await this.assertCanModify(id, userId);
+    await this.assertCanModify(id, user);
 
     const { tasks, ...projectData } = updateProjectDto;
 
@@ -303,7 +298,7 @@ export class ProjectService {
     return mapProjectToDTO(updatedProject);
   }
 
-  async deleteProject(id: number, userId: number): Promise<void> {
+  async deleteProject(id: number, user: AuthUser): Promise<void> {
     const project = await this.prisma.project.findUnique({
       where: { id },
     });
@@ -312,7 +307,7 @@ export class ProjectService {
       throw new NotFoundException(`Project with ID ${id} not found`);
     }
 
-    await this.assertCanModify(id, userId);
+    await this.assertCanModify(id, user);
 
     await this.prisma.project.delete({
       where: { id },

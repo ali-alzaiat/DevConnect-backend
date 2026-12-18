@@ -43,12 +43,7 @@ export class ArticleController {
     @CurrentUser() user: UserEntity,
     @Query('q') q?: string,
   ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
-    return await this.articleService.getAllArticles(
-      page,
-      limit,
-      q,
-      user.userId,
-    );
+    return await this.articleService.getAllArticles(page, limit, q, user);
   }
 
   @Get(':id')
@@ -60,7 +55,7 @@ export class ArticleController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: UserEntity,
   ): Promise<ArticleResponseDto> {
-    return this.articleService.getArticleById(id, user.userId);
+    return this.articleService.getArticleById(id, user);
   }
 
   @Post()
@@ -83,7 +78,7 @@ export class ArticleController {
     @Body() updateArticleDto: updateArticleDto,
     @CurrentUser() user: UserEntity,
   ) {
-    return this.articleService.updateArticle(id, updateArticleDto, user.userId);
+    return this.articleService.updateArticle(id, updateArticleDto, user);
   }
 
   @Delete(':id')
@@ -94,6 +89,6 @@ export class ArticleController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: UserEntity,
   ) {
-    return this.articleService.deleteArticle(id, user.userId);
+    return this.articleService.deleteArticle(id, user);
   }
 }

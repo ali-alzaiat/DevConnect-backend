@@ -1,5 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNumber, IsOptional, IsString, IsObject } from 'class-validator';
+import {
+  IsIn,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsObject,
+} from 'class-validator';
+import type { AppRole } from 'src/auth/decorator/roles.decorator';
 
 export class UserPreferenceEntity {
   @IsString()
@@ -24,6 +31,10 @@ export class UserEntity {
   @IsNumber()
   @ApiProperty({ required: false })
   userId: number;
+
+  @IsIn(['USER', 'ADMIN'])
+  @ApiProperty({ enum: ['USER', 'ADMIN'] })
+  role: AppRole;
 
   @IsString()
   @IsOptional()

@@ -23,6 +23,7 @@ import {
   INVALID_REFRESH_TOKEN_MESSAGE,
   RefreshTokenService,
 } from './refresh-token.service';
+import { AccessTokenPayload, toAppRole } from './auth-user';
 
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 
@@ -92,7 +93,7 @@ export class AuthService {
       await this.refreshTokenService.rotate(rawRefreshToken);
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, email: true, name: true },
+      select: { id: true, email: true, name: true, role: true },
     });
     if (!user) throw new UnauthorizedException(INVALID_REFRESH_TOKEN_MESSAGE);
     return { response: this.createLoginResponse(user), refreshToken };
@@ -104,9 +105,15 @@ export class AuthService {
   }
 
   private createLoginResponse(
-    user: Pick<User, 'id' | 'email' | 'name'>,
+    user: Pick<User, 'id' | 'email' | 'name' | 'role'>,
   ): LoginResponseDto {
-    const payload = { sub: user.id, email: user.email };
+    // The role is read from the database here, at sign-in and on every
+    // refresh, so a role change reaches the user at their next refresh.
+    const payload: AccessTokenPayload = {
+      sub: user.id,
+      email: user.email,
+      role: toAppRole(user.role),
+    };
     return {
       token: this.jwtService.sign(payload),
       user: { id: user.id, email: user.email, name: user.name },
