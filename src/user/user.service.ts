@@ -66,6 +66,8 @@ export class UserService {
           email: true,
           createdAt: true,
           role: true,
+          avatarUrl: true,
+          githubUsername: true,
           preferences: {
             select: {
               theme: true,
@@ -101,6 +103,8 @@ export class UserService {
         email: true,
         createdAt: true,
         role: true,
+        avatarUrl: true,
+        githubUsername: true,
         preferences: {
           select: {
             theme: true,
@@ -128,6 +132,8 @@ export class UserService {
         email: true,
         createdAt: true,
         role: true,
+        avatarUrl: true,
+        githubUsername: true,
         preferences: {
           select: {
             theme: true,
@@ -172,6 +178,8 @@ export class UserService {
         email: true,
         createdAt: true,
         role: true,
+        avatarUrl: true,
+        githubUsername: true,
         preferences: {
           select: {
             theme: true,

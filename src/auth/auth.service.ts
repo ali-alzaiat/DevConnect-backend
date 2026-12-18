@@ -23,6 +23,10 @@ import {
   INVALID_REFRESH_TOKEN_MESSAGE,
   RefreshTokenService,
 } from './refresh-token.service';
+import {
+  GithubProfile,
+  GithubSignInException,
+} from './github/github-oauth.client';
 
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 
@@ -95,6 +99,88 @@ export class AuthService {
       select: { id: true, email: true, name: true },
     });
     if (!user) throw new UnauthorizedException(INVALID_REFRESH_TOKEN_MESSAGE);
+    return { response: this.createLoginResponse(user), refreshToken };
+  }
+
+  /**
+   * Signs in with a GitHub profile, in this order:
+   * 1. an account already linked to this GitHub user;
+   * 2. an account whose email is a verified email of the GitHub user, which
+   *    gets linked now;
+   * 3. otherwise a new account, with name, avatar and GitHub link imported.
+   * Linked accounts keep their own name; the avatar is only filled in when
+   * they don't have one yet.
+   */
+  async signInWithGitHub(profile: GithubProfile): Promise<AuthSession> {
+    const select = { id: true, email: true, name: true, avatarUrl: true };
+    const githubFields = {
+      githubId: profile.id,
+      githubUsername: profile.username,
+    };
+
+    let user = await this.prisma.user.findUnique({
+      where: { githubId: profile.id },
+      select,
+    });
+
+    if (user) {
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          githubUsername: profile.username,
+          ...(user.avatarUrl ? {} : { avatarUrl: profile.avatarUrl }),
+        },
+        select,
+      });
+      this.logger.log(`signed in with GitHub, user ${user.id}`);
+    } else {
+      if (!profile.verifiedEmail) {
+        this.logger.warn('GitHub sign-in without a verified email');
+        throw new GithubSignInException('no_verified_email');
+      }
+
+      const existing = await this.prisma.user.findUnique({
+        where: { email: profile.verifiedEmail },
+        select: { ...select, githubId: true },
+      });
+
+      if (existing?.githubId) {
+        // The email's account is linked to a different GitHub user.
+        this.logger.warn(
+          `GitHub sign-in refused, user ${existing.id} is linked elsewhere`,
+        );
+        throw new GithubSignInException('linked_elsewhere');
+      }
+
+      if (existing) {
+        user = await this.prisma.user.update({
+          where: { id: existing.id },
+          data: {
+            ...githubFields,
+            ...(existing.avatarUrl ? {} : { avatarUrl: profile.avatarUrl }),
+          },
+          select,
+        });
+        this.logger.log(`linked GitHub to user ${user.id}`);
+      } else {
+        // GitHub-only accounts get an unusable random password. The owner
+        // can still set one later with "Forgot password".
+        const password = await bcrypt.hash(randomBytes(32).toString('hex'), 10);
+        user = await this.prisma.user.create({
+          data: {
+            email: profile.verifiedEmail,
+            name: profile.name,
+            password,
+            avatarUrl: profile.avatarUrl,
+            ...githubFields,
+          },
+          select,
+        });
+        this.logger.log(`signed up with GitHub, user ${user.id}`);
+      }
+    }
+
+    const refreshToken = await this.refreshTokenService.issue(user.id);
     return { response: this.createLoginResponse(user), refreshToken };
   }
 
