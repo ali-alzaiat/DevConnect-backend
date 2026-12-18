@@ -4,6 +4,7 @@ import { SnippetController } from './snippet.controller';
 
 @Module({
   providers: [SnippetService],
+  exports: [SnippetService],
   controllers: [SnippetController],
 })
 export class SnippetModule {}
