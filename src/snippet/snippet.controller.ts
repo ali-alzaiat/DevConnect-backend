@@ -19,6 +19,7 @@ import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ApiPaginatedResponse } from 'src/common/decorators/ApiPaginatedResponse';
+import { ApiTokenScopes } from 'src/auth/decorator/api-token-scopes.decorator';
 
 @ApiTags('Snippets')
 @Controller('snippet')
@@ -26,6 +27,7 @@ export class SnippetController {
   constructor(private snippetService: SnippetService) {}
 
   @Get()
+  @ApiTokenScopes('snippets:read')
   @HttpCode(200)
   @ApiOperation({ summary: 'Get all snippets with pagination' })
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
@@ -52,6 +54,7 @@ export class SnippetController {
   }
 
   @Get(':id')
+  @ApiTokenScopes('snippets:read')
   @HttpCode(200)
   @ApiOperation({ summary: 'Get a snippet by ID' })
   @ApiResponse({ status: 200, type: SnippetResponseDTO })
@@ -64,6 +67,7 @@ export class SnippetController {
   }
 
   @Post()
+  @ApiTokenScopes('snippets:write')
   @HttpCode(201)
   @ApiOperation({ summary: 'Create a new snippet' })
   @ApiResponse({ status: 201, type: SnippetResponseDTO })
@@ -75,6 +79,7 @@ export class SnippetController {
   }
 
   @Patch(':id')
+  @ApiTokenScopes('snippets:write')
   @HttpCode(200)
   @ApiOperation({ summary: 'Update a snippet' })
   @ApiResponse({ status: 200, type: SnippetResponseDTO })
@@ -87,6 +92,7 @@ export class SnippetController {
   }
 
   @Delete(':id')
+  @ApiTokenScopes('snippets:write')
   @HttpCode(204)
   @ApiOperation({ summary: 'Delete a snippet' })
   @ApiResponse({ status: 204, description: 'Snippet deleted' })

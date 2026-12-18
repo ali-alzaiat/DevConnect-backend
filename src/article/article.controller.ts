@@ -19,6 +19,7 @@ import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ApiPaginatedResponse } from 'src/common/decorators/ApiPaginatedResponse';
+import { ApiTokenScopes } from 'src/auth/decorator/api-token-scopes.decorator';
 
 @ApiTags('Articles')
 @Controller('article')
@@ -26,6 +27,7 @@ export class ArticleController {
   constructor(private articleService: ArticleService) {}
 
   @Get()
+  @ApiTokenScopes('articles:read')
   @HttpCode(200)
   @ApiOperation({ summary: 'Get all articles with pagination' })
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
@@ -52,6 +54,7 @@ export class ArticleController {
   }
 
   @Get(':id')
+  @ApiTokenScopes('articles:read')
   @HttpCode(200)
   @ApiOperation({ summary: 'Get an article by ID' })
   @ApiResponse({ status: 200, type: ArticleResponseDto })
@@ -64,6 +67,7 @@ export class ArticleController {
   }
 
   @Post()
+  @ApiTokenScopes('articles:write')
   @HttpCode(201)
   @ApiOperation({ summary: 'Create a new article' })
   @ApiResponse({ status: 201, type: ArticleResponseDto })
@@ -75,6 +79,7 @@ export class ArticleController {
   }
 
   @Patch(':id')
+  @ApiTokenScopes('articles:write')
   @HttpCode(200)
   @ApiOperation({ summary: 'Update an article' })
   @ApiResponse({ status: 200, type: ArticleResponseDto })
@@ -87,6 +92,7 @@ export class ArticleController {
   }
 
   @Delete(':id')
+  @ApiTokenScopes('articles:write')
   @HttpCode(204)
   @ApiOperation({ summary: 'Delete an article' })
   @ApiResponse({ status: 204, description: 'Article deleted' })

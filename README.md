@@ -92,6 +92,11 @@ THROTTLE_LIMIT=120         # requests per window per client IP, all routes
 AUTH_THROTTLE_LIMIT=10     # login, signup, forgot/reset password per window
 # Optional: set when behind a reverse proxy so the real client IP is used
 # TRUST_PROXY=1
+
+# Optional, local development only: let webhooks reach http:// and
+# localhost/private addresses (both default to false)
+# WEBHOOK_ALLOW_INSECURE_URLS=true
+# WEBHOOK_ALLOW_PRIVATE_URLS=true
 ```
 
 > Requests over a limit get `429 Too Many Requests` with a `Retry-After` header. Counters live in memory on each server. Responses are gzip-compressed and carry Helmet security headers.
@@ -109,6 +114,8 @@ http://localhost:3000/api
 ```
 
 This launches the interactive **Swagger UI** with all available endpoints, request/response schemas, and authentication details.
+
+Personal API tokens, webhooks and the MCP server for AI assistants are described in [docs/public-api.md](docs/public-api.md).
 
 ---
 

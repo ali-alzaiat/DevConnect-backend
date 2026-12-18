@@ -59,6 +59,16 @@ async function bootstrap() {
       },
       'JWT-auth', // The name of the scheme
     )
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'dc_pat_...',
+        description:
+          'Personal API token from Settings > Developer. Works only on endpoints that list x-api-token-scopes, and only with those scopes.',
+      },
+      'api-token',
+    )
     // This adds the "lock" icon to every endpoint automatically
     .addSecurityRequirements('JWT-auth')
     .build();
