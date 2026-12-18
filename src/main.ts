@@ -30,7 +30,7 @@ async function bootstrap() {
   const frontendUrl = configService.get<string>('FRONTEND_URL');
   app.enableCors({
     origin: frontendUrl ? [frontendUrl] : false,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
   });
   app.useWebSocketAdapter(new SocketIoAdapter(app, frontendUrl));
