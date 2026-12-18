@@ -6,14 +6,18 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { ConfigService } from '@nestjs/config';
 import { SocketIoAdapter } from './common/adapters/socket-io.adapter';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { applyHttpHardening } from './common/security/http-hardening';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bufferLogs: true,
   });
 
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
   const configService = app.get<ConfigService>(ConfigService);
+
+  applyHttpHardening(app, configService.get<string>('TRUST_PROXY'));
 
   app.useGlobalFilters(new PrismaExceptionFilter());
 

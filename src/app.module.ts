@@ -18,6 +18,9 @@ import { JwtAuthGuard } from './auth/guard/jwt-auth.guard';
 import { RolesGuard } from './auth/guard/roles.guard';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { throttlerOptions } from './common/throttler/throttler.config';
+import { HttpThrottlerGuard } from './common/throttler/http-throttler.guard';
 
 @Module({
   imports: [
@@ -46,6 +49,10 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
     AuthModule,
     UserModule,
     ChatModule,
+    ThrottlerModule.forRootAsync({
+      useFactory: throttlerOptions,
+      inject: [ConfigService],
+    }),
     JwtModule.registerAsync({
       global: true,
       useFactory: (configService: ConfigService) => ({
@@ -61,6 +68,11 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
     {
       provide: APP_INTERCEPTOR,
       useClass: WinstonLoggingInterceptor,
+    },
+    {
+      // First guard: rejects floods with 429 before any auth work is done
+      provide: APP_GUARD,
+      useClass: HttpThrottlerGuard,
     },
     {
       provide: APP_GUARD,

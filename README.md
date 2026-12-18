@@ -85,7 +85,16 @@ REDIS_HOST=localhost
 REDIS_PORT=6379
 PORT=3000
 FRONTEND_URL="http://localhost:5173"
+
+# Optional: rate limiting (defaults shown)
+THROTTLE_TTL_MS=60000      # window length in ms
+THROTTLE_LIMIT=120         # requests per window per client IP, all routes
+AUTH_THROTTLE_LIMIT=10     # login, signup, forgot/reset password per window
+# Optional: set when behind a reverse proxy so the real client IP is used
+# TRUST_PROXY=1
 ```
+
+> Requests over a limit get `429 Too Many Requests` with a `Retry-After` header. Counters live in memory on each server. Responses are gzip-compressed and carry Helmet security headers.
 
 > When running via Docker Compose, the hostnames should point to the service names defined in `docker-compose.yml` (e.g. `mysql`, `redis`).
 
