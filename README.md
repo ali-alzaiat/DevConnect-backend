@@ -92,7 +92,20 @@ REFRESH_TOKEN_TTL_DAYS=30     # refresh token lifetime, renewed on every refresh
 COOKIE_SAME_SITE="lax"        # use "none" when the API and frontend are on different sites
 COOKIE_SECURE=true            # set to false only for plain-http dev in browsers that refuse Secure cookies on localhost
 # COOKIE_DOMAIN=".example.com"
+
+# Optional: "Continue with GitHub" (hidden in the app when not set)
+GITHUB_CLIENT_ID="..."
+GITHUB_CLIENT_SECRET="..."
+GITHUB_CALLBACK_URL="http://localhost:3000/v1/auth/github/callback"
 ```
+
+### GitHub sign-in
+
+Create an OAuth app at GitHub → Settings → Developer settings → OAuth Apps:
+- **Homepage URL**: the frontend URL (`FRONTEND_URL`).
+- **Authorization callback URL**: the backend's `/v1/auth/github/callback`, the same value as `GITHUB_CALLBACK_URL`.
+
+Copy its client id and a new client secret into the variables above. The flow asks GitHub only for the profile and verified email addresses. A GitHub user is matched to an account by GitHub id first, then by a verified email (which links the existing account), and otherwise a new account is created with the GitHub name, avatar and username.
 
 > When running via Docker Compose, the hostnames should point to the service names defined in `docker-compose.yml` (e.g. `mysql`, `redis`).
 

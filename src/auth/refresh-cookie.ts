@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
-import type { CookieOptions } from 'express';
+import type { CookieOptions, Response } from 'express';
+import type { IssuedRefreshToken } from './refresh-token.service';
 
 export const REFRESH_COOKIE_NAME = 'dc_refresh';
 
@@ -42,4 +43,17 @@ export const refreshCookieOptions = (
     domain,
     ...(expiresAt ? { expires: expiresAt } : {}),
   };
+};
+
+/** Puts a newly issued refresh token in the browser's cookie. */
+export const setRefreshCookie = (
+  res: Response,
+  config: ConfigService,
+  refreshToken: IssuedRefreshToken,
+) => {
+  res.cookie(
+    REFRESH_COOKIE_NAME,
+    refreshToken.token,
+    refreshCookieOptions(config, refreshToken.expiresAt),
+  );
 };

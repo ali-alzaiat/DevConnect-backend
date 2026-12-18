@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AuthService } from './auth.service';
+import { GithubSignInException } from './github/github-oauth.client';
 import { RefreshTokenService } from './refresh-token.service';
 import { JwtService } from '@nestjs/jwt';
 import { UserService } from 'src/user/user.service';
@@ -29,7 +30,7 @@ describe('AuthService', () => {
   };
 
   const mockPrisma = {
-    user: { findUnique: jest.fn(), update: jest.fn() },
+    user: { findUnique: jest.fn(), update: jest.fn(), create: jest.fn() },
     passwordResetToken: {
       findUnique: jest.fn(),
       create: jest.fn(),
@@ -303,6 +304,137 @@ describe('AuthService', () => {
       await expect(service.resetPassword(dto)).rejects.toThrow(
         BadRequestException,
       );
+    });
+  });
+  describe('signInWithGitHub', () => {
+    const profile = {
+      id: '42',
+      username: 'octo',
+      name: 'Octo Cat',
+      avatarUrl: 'https://avatars.example/42',
+      verifiedEmail: 'octo@example.com',
+    };
+    const issued = { token: 'refresh-gh', expiresAt: refreshExpiry };
+
+    beforeEach(() => {
+      mockJwtService.sign.mockReturnValue('access-gh');
+      mockRefreshTokenService.issue.mockResolvedValue(issued);
+    });
+
+    it('signs in an account already linked to the GitHub user', async () => {
+      const user = {
+        id: 7,
+        email: 'me@example.com',
+        name: 'Me',
+        avatarUrl: 'https://mine.example/me.png',
+      };
+      mockPrisma.user.findUnique.mockResolvedValueOnce(user);
+      mockPrisma.user.update.mockResolvedValue(user);
+
+      const result = await service.signInWithGitHub(profile);
+
+      expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { githubId: '42' } }),
+      );
+      // Keeps the user's own avatar, refreshes the username.
+      expect(mockPrisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 7 },
+          data: { githubUsername: 'octo' },
+        }),
+      );
+      expect(mockPrisma.user.create).not.toHaveBeenCalled();
+      expect(mockRefreshTokenService.issue).toHaveBeenCalledWith(7);
+      expect(result).toEqual({
+        response: {
+          token: 'access-gh',
+          user: { id: 7, email: 'me@example.com', name: 'Me' },
+        },
+        refreshToken: issued,
+      });
+    });
+
+    it('links an existing account with the same verified email', async () => {
+      mockPrisma.user.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 3,
+          email: 'octo@example.com',
+          name: 'Existing',
+          avatarUrl: null,
+          githubId: null,
+        });
+      mockPrisma.user.update.mockResolvedValue({
+        id: 3,
+        email: 'octo@example.com',
+        name: 'Existing',
+        avatarUrl: profile.avatarUrl,
+      });
+
+      const result = await service.signInWithGitHub(profile);
+
+      expect(mockPrisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 3 },
+          data: {
+            githubId: '42',
+            githubUsername: 'octo',
+            avatarUrl: profile.avatarUrl,
+          },
+        }),
+      );
+      // The account keeps its own name.
+      expect(result.response.user.name).toBe('Existing');
+      expect(mockPrisma.user.create).not.toHaveBeenCalled();
+    });
+
+    it('creates an account with the GitHub name, avatar and username', async () => {
+      mockPrisma.user.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null);
+      (bcrypt.hash as jest.Mock).mockResolvedValue('random-hash');
+      mockPrisma.user.create.mockResolvedValue({
+        id: 9,
+        email: 'octo@example.com',
+        name: 'Octo Cat',
+        avatarUrl: profile.avatarUrl,
+      });
+
+      await service.signInWithGitHub(profile);
+
+      expect(mockPrisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            email: 'octo@example.com',
+            name: 'Octo Cat',
+            password: 'random-hash',
+            avatarUrl: profile.avatarUrl,
+            githubId: '42',
+            githubUsername: 'octo',
+          },
+        }),
+      );
+      expect(mockRefreshTokenService.issue).toHaveBeenCalledWith(9);
+    });
+
+    it('refuses a new GitHub user without a verified email', async () => {
+      mockPrisma.user.findUnique.mockResolvedValueOnce(null);
+
+      await expect(
+        service.signInWithGitHub({ ...profile, verifiedEmail: null }),
+      ).rejects.toEqual(new GithubSignInException('no_verified_email'));
+      expect(mockRefreshTokenService.issue).not.toHaveBeenCalled();
+    });
+
+    it('refuses an email whose account is linked to another GitHub user', async () => {
+      mockPrisma.user.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 3, githubId: '99', avatarUrl: null });
+
+      await expect(service.signInWithGitHub(profile)).rejects.toEqual(
+        new GithubSignInException('linked_elsewhere'),
+      );
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
     });
   });
 });

@@ -29,7 +29,11 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { MessageResponseDto } from './dto/message-response.dto';
 import { AuthSession } from './auth.service';
-import { REFRESH_COOKIE_NAME, refreshCookieOptions } from './refresh-cookie';
+import {
+  REFRESH_COOKIE_NAME,
+  refreshCookieOptions,
+  setRefreshCookie,
+} from './refresh-cookie';
 
 const readRefreshCookie = (req: Request): string | undefined => {
   const cookies = req.cookies as Record<string, unknown> | undefined;
@@ -162,11 +166,7 @@ export class AuthController {
   }
 
   private startSession(res: Response, session: AuthSession) {
-    res.cookie(
-      REFRESH_COOKIE_NAME,
-      session.refreshToken.token,
-      refreshCookieOptions(this.configService, session.refreshToken.expiresAt),
-    );
+    setRefreshCookie(res, this.configService, session.refreshToken);
     return session.response;
   }
 
