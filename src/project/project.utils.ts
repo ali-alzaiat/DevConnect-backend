@@ -12,13 +12,17 @@ export function mapProjectToDTO(
     owner: project.owner,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
-    tasks: project.tasks.map((task) => ({
-      id: task.id,
-      title: task.title,
-      description: task.description ?? undefined,
-      dueDate: task.dueDate,
-      status: task.status as TaskStatusEnum,
-      projectId: task.projectId,
-    })),
+    // Board order: by position in the column, oldest first on ties
+    tasks: [...project.tasks]
+      .sort((a, b) => a.order - b.order || a.id - b.id)
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        description: task.description ?? undefined,
+        dueDate: task.dueDate,
+        status: task.status as TaskStatusEnum,
+        order: task.order,
+        projectId: task.projectId,
+      })),
   };
 }

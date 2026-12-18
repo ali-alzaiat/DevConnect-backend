@@ -104,6 +104,8 @@ model Task {
   dueDate     DateTime
   status      TaskStatus @default(TO_DO)
   priority    Priority   @default(MEDIUM)
+  /// Position within its status column on the board, starting at 0
+  order       Int        @default(0)
 
   // Relation to User
   assigneeId Int?
@@ -112,6 +114,8 @@ model Task {
   // Relation to Project
   projectId Int
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, status, order])
 }
 
 enum TaskStatus {
