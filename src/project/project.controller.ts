@@ -18,6 +18,7 @@ import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
+import { ProjectListItemDto } from './dto/project-list-item.dto';
 import { ProjectListingFilter } from 'src/types/project-list-filters';
 import { ApiPaginatedResponse } from 'src/common/decorators/ApiPaginatedResponse';
 
@@ -76,11 +77,11 @@ export class ProjectController {
     format: 'date-time',
     description: 'Filter projects updated before this date',
   })
-  @ApiPaginatedResponse(ProjectResponseDto)
+  @ApiPaginatedResponse(ProjectListItemDto)
   async getAllProjects(
     @Query() filters: ProjectListingFilter,
     @CurrentUser() user: UserEntity,
-  ): Promise<PaginatedResponseDto<ProjectResponseDto>> {
+  ): Promise<PaginatedResponseDto<ProjectListItemDto>> {
     return await this.projectService.getAllProjects(filters, user.userId);
   }
 

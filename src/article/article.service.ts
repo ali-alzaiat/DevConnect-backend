@@ -8,7 +8,8 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import ArticleResponseDto from './dto/article-response.dto';
-import { mapArticleToDTO } from './article.util';
+import { mapArticleToDTO, mapArticleToListItem } from './article.util';
+import ArticleListItemDto from './dto/article-list-item.dto';
 import { createArticleDto } from './dto/create-article.dto';
 import { PermissionLevel, Prisma } from '@prisma/client';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
@@ -38,7 +39,8 @@ export class ArticleService {
     userId?: number,
   ) {
     const version = await this.getArticleVersion();
-    return `articles_v_${version}_u${userId ?? 0}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    // "list" in the key keeps entries cached in the old full shape from being served
+    return `articles_list_v_${version}_u${userId ?? 0}_page_${page}_limit_${limit}_q_${q ?? ''}`;
   }
 
   private async incrementArticleVersion() {
@@ -55,9 +57,9 @@ export class ArticleService {
     limit: number = 10,
     q?: string,
     userId?: number,
-  ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
+  ): Promise<PaginatedResponseDto<ArticleListItemDto>> {
     const cacheKey = await this.getCacheKey(page, limit, q, userId);
-    const cachedData: PaginatedResponseDto<ArticleResponseDto> | undefined =
+    const cachedData: PaginatedResponseDto<ArticleListItemDto> | undefined =
       await this.cacheManager.get(cacheKey);
 
     if (cachedData) {
@@ -96,19 +98,25 @@ export class ArticleService {
         take: limit,
         orderBy: { createdAt: Prisma.SortOrder.desc },
         where,
-        include: {
-          author: {
-            select: { id: true, name: true },
-          },
+        // content is read only to build the excerpt and reading time; the
+        // response carries neither the full content nor unused columns
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          content: true,
+          createdAt: true,
+          updatedAt: true,
+          author: { select: { id: true, name: true } },
         },
       }),
       this.prisma.article.count({ where }),
     ]);
 
-    const data = articles.map(mapArticleToDTO);
+    const data = articles.map(mapArticleToListItem);
     const totalPages = Math.ceil(total / limit);
 
-    const res: PaginatedResponseDto<ArticleResponseDto> = {
+    const res: PaginatedResponseDto<ArticleListItemDto> = {
       data,
       meta: {
         page,

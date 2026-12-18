@@ -15,6 +15,9 @@ describe('ProjectService', () => {
       count: jest.fn(),
       delete: jest.fn(),
     },
+    task: {
+      groupBy: jest.fn(),
+    },
     user: {
       findUnique: jest.fn(),
     },
@@ -43,6 +46,70 @@ describe('ProjectService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  describe('getAllProjects', () => {
+    it('returns task counts instead of the tasks themselves', async () => {
+      mockCacheManager.get.mockResolvedValue(undefined);
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      const now = new Date();
+      mockPrisma.project.findMany.mockResolvedValue([
+        {
+          id: 1,
+          title: 'Board',
+          description: null,
+          createdAt: now,
+          updatedAt: now,
+          owner: { id: 1, name: 'Ali' },
+        },
+        {
+          id: 2,
+          title: 'Empty',
+          description: 'none yet',
+          createdAt: now,
+          updatedAt: now,
+          owner: null,
+        },
+      ]);
+      mockPrisma.project.count.mockResolvedValue(2);
+      mockPrisma.task.groupBy.mockResolvedValue([
+        { projectId: 1, status: 'TO_DO', _count: { _all: 3 } },
+        { projectId: 1, status: 'IN_PROGRESS', _count: { _all: 1 } },
+        { projectId: 1, status: 'DONE', _count: { _all: 2 } },
+      ]);
+
+      const result = await service.getAllProjects({ page: 1, limit: 10 }, 1);
+
+      const [findManyArgs] = mockPrisma.project.findMany.mock.calls[0] as [
+        { include?: unknown; select: Record<string, unknown> },
+      ];
+      expect(findManyArgs.include).toBeUndefined();
+      expect(findManyArgs.select.tasks).toBeUndefined();
+      expect(result.data[0]).toEqual(
+        expect.objectContaining({
+          id: 1,
+          taskCounts: { todo: 3, inProgress: 1, done: 2, total: 6 },
+        }),
+      );
+      expect(result.data[0]).not.toHaveProperty('tasks');
+      expect(result.data[1].taskCounts).toEqual({
+        todo: 0,
+        inProgress: 0,
+        done: 0,
+        total: 0,
+      });
+    });
+
+    it('skips the task query when the page is empty', async () => {
+      mockCacheManager.get.mockResolvedValue(undefined);
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.project.findMany.mockResolvedValue([]);
+      mockPrisma.project.count.mockResolvedValue(0);
+
+      await service.getAllProjects({ page: 1, limit: 10 }, 1);
+
+      expect(mockPrisma.task.groupBy).not.toHaveBeenCalled();
+    });
   });
 
   describe('getProjectById', () => {
