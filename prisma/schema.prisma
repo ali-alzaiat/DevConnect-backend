@@ -37,6 +37,23 @@ model User {
   // Preferences
   preferences UserPreference?
   tasks       Task[]
+
+  passwordResetTokens PasswordResetToken[]
+}
+
+// Single-use password reset tokens. Only a SHA-256 hash of the token is stored,
+// so a database leak cannot be used to reset passwords.
+model PasswordResetToken {
+  id        Int       @id @default(autoincrement())
+  tokenHash String    @unique @db.VarChar(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model UserPreference {

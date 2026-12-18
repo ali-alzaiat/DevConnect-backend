@@ -2,8 +2,16 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { AuthService } from './auth.service';
 import { JwtService } from '@nestjs/jwt';
 import { UserService } from 'src/user/user.service';
-import { UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
+import { createHash } from 'crypto';
+import { PrismaService } from 'src/common/prisma/prisma.service';
+import { MailService } from 'src/common/mail/mail.service';
+import {
+  FORGOT_PASSWORD_MESSAGE,
+  RESET_PASSWORD_MESSAGE,
+} from './auth.service';
 
 jest.mock('bcrypt');
 
@@ -19,12 +27,33 @@ describe('AuthService', () => {
     sign: jest.fn(),
   };
 
+  const mockPrisma = {
+    user: { findUnique: jest.fn(), update: jest.fn() },
+    passwordResetToken: {
+      findUnique: jest.fn(),
+      create: jest.fn(),
+      deleteMany: jest.fn(),
+    },
+    $transaction: jest.fn(),
+  };
+
+  const mockMailService = { sendPasswordResetEmail: jest.fn() };
+
+  const mockConfigService = {
+    get: jest.fn((key: string) =>
+      key === 'FRONTEND_URL' ? 'http://app.test/' : undefined,
+    ),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
         { provide: UserService, useValue: mockUserService },
         { provide: JwtService, useValue: mockJwtService },
+        { provide: PrismaService, useValue: mockPrisma },
+        { provide: MailService, useValue: mockMailService },
+        { provide: ConfigService, useValue: mockConfigService },
       ],
     }).compile();
 
@@ -86,6 +115,111 @@ describe('AuthService', () => {
 
       await expect(service.login(loginDto)).rejects.toThrow(
         UnauthorizedException,
+      );
+    });
+  });
+
+  describe('forgotPassword', () => {
+    it('returns the generic message without sending mail for unknown emails', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue(null);
+
+      const result = await service.forgotPassword({ email: 'nobody@test.com' });
+
+      expect(result).toEqual({ message: FORGOT_PASSWORD_MESSAGE });
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+      expect(mockMailService.sendPasswordResetEmail).not.toHaveBeenCalled();
+    });
+
+    it('stores a hashed token and mails a reset link', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 7,
+        email: 'test@test.com',
+      });
+      mockPrisma.$transaction.mockResolvedValue([]);
+
+      const result = await service.forgotPassword({ email: 'test@test.com' });
+
+      expect(result).toEqual({ message: FORGOT_PASSWORD_MESSAGE });
+      expect(mockPrisma.passwordResetToken.deleteMany).toHaveBeenCalledWith({
+        where: { userId: 7 },
+      });
+
+      const [to, url] = mockMailService.sendPasswordResetEmail.mock
+        .calls[0] as [string, string];
+      expect(to).toBe('test@test.com');
+      const match =
+        /^http:\/\/app\.test\/reset-password\?token=([a-f0-9]{64})$/.exec(url);
+      expect(match).not.toBeNull();
+
+      const [created] = mockPrisma.passwordResetToken.create.mock.calls[0] as [
+        { data: { userId: number; tokenHash: string; expiresAt: Date } },
+      ];
+      expect(created.data.userId).toBe(7);
+      expect(created.data.tokenHash).toBe(
+        createHash('sha256').update(match![1]).digest('hex'),
+      );
+      expect(created.data.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    });
+  });
+
+  describe('resetPassword', () => {
+    const dto = { token: 'abc', password: 'NewPassword1!' };
+
+    it('updates the password and removes the user tokens', async () => {
+      mockPrisma.passwordResetToken.findUnique.mockResolvedValue({
+        userId: 7,
+        usedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      (bcrypt.hash as jest.Mock).mockResolvedValue('new-hash');
+      mockPrisma.$transaction.mockResolvedValue([]);
+
+      const result = await service.resetPassword(dto);
+
+      expect(result).toEqual({ message: RESET_PASSWORD_MESSAGE });
+      expect(mockPrisma.passwordResetToken.findUnique).toHaveBeenCalledWith({
+        where: { tokenHash: createHash('sha256').update('abc').digest('hex') },
+      });
+      expect(bcrypt.hash).toHaveBeenCalledWith('NewPassword1!', 10);
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({
+        where: { id: 7 },
+        data: { password: 'new-hash' },
+      });
+      expect(mockPrisma.passwordResetToken.deleteMany).toHaveBeenCalledWith({
+        where: { userId: 7 },
+      });
+    });
+
+    it('rejects an unknown token', async () => {
+      mockPrisma.passwordResetToken.findUnique.mockResolvedValue(null);
+
+      await expect(service.resetPassword(dto)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects an expired token', async () => {
+      mockPrisma.passwordResetToken.findUnique.mockResolvedValue({
+        userId: 7,
+        usedAt: null,
+        expiresAt: new Date(Date.now() - 1000),
+      });
+
+      await expect(service.resetPassword(dto)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('rejects a used token', async () => {
+      mockPrisma.passwordResetToken.findUnique.mockResolvedValue({
+        userId: 7,
+        usedAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+      await expect(service.resetPassword(dto)).rejects.toThrow(
+        BadRequestException,
       );
     });
   });

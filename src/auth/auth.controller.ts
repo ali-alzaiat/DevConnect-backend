@@ -16,6 +16,9 @@ import { UserEntity } from 'src/user/entities/user.entity';
 import { UserResponseDTO } from 'src/user/dto/user-response.dto';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { LoginResponseDto } from './dto/login-response.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
+import { MessageResponseDto } from './dto/message-response.dto';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -45,6 +48,37 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Signup successful' })
   signup(@Body() signupDto: SignupDto) {
     return this.authService.signup(signupDto);
+  }
+
+  @PublicRoute()
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Request a password reset link by email' })
+  @ApiResponse({
+    status: 200,
+    type: MessageResponseDto,
+    description: 'Reset link sent if the account exists',
+  })
+  forgotPassword(
+    @Body() forgotPasswordDto: ForgotPasswordDto,
+  ): Promise<MessageResponseDto> {
+    return this.authService.forgotPassword(forgotPasswordDto);
+  }
+
+  @PublicRoute()
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Set a new password using a reset token' })
+  @ApiResponse({
+    status: 200,
+    type: MessageResponseDto,
+    description: 'Password reset',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid or expired token' })
+  resetPassword(
+    @Body() resetPasswordDto: ResetPasswordDto,
+  ): Promise<MessageResponseDto> {
+    return this.authService.resetPassword(resetPasswordDto);
   }
 
   @Get('me')
