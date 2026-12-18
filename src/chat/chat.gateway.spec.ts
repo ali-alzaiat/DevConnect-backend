@@ -1,5 +1,5 @@
 import { JwtService } from '@nestjs/jwt';
-import { ChatGateway } from './chat.gateway';
+import { ChatGateway, TYPING_THROTTLE_MS } from './chat.gateway';
 import { ConfigService } from '@nestjs/config';
 import { ChatPresenceService } from './chat-presence.service';
 import { ChatService } from './chat.service';
@@ -145,6 +145,27 @@ describe('ChatGateway', () => {
       chatService.isMember.mockResolvedValue(false);
       await gateway.handleTyping(typingClient() as never, { chatId: 4 });
       expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('drops typing events sent faster than the throttle window', async () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1_000);
+      try {
+        const client = typingClient();
+        await gateway.handleTyping(client as never, { chatId: 4 });
+        await gateway.handleTyping(client as never, { chatId: 4 });
+        expect(emit).toHaveBeenCalledTimes(1);
+        expect(chatService.isMember).toHaveBeenCalledTimes(1);
+
+        // A different chat has its own window
+        await gateway.handleTyping(client as never, { chatId: 5 });
+        expect(emit).toHaveBeenCalledTimes(2);
+
+        now.mockReturnValue(1_000 + TYPING_THROTTLE_MS);
+        await gateway.handleTyping(client as never, { chatId: 4 });
+        expect(emit).toHaveBeenCalledTimes(3);
+      } finally {
+        now.mockRestore();
+      }
     });
 
     it('ignores bad payloads and unauthenticated sockets', async () => {

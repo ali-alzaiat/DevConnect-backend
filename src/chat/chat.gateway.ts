@@ -21,8 +21,17 @@ import {
 } from './chat.events';
 import { ChatMessageDto } from './dto/chat-message.dto';
 
+/**
+ * Minimum gap between two typing events from one socket for the same chat.
+ * The web client sends at most one every 3s; anything faster is dropped
+ * before it costs database lookups.
+ */
+export const TYPING_THROTTLE_MS = 2_000;
+
 interface ChatSocketData {
   userId?: number;
+  /** Last relayed typing event per chat id (epoch ms). */
+  lastTypingAt?: Map<number, number>;
 }
 
 type ChatSocket = Socket<any, any, any, ChatSocketData>;
@@ -88,7 +97,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   /**
    * Relays "is typing" to the chat's other members. Nothing is stored, and a
-   * client that isn't in the chat is ignored.
+   * client that isn't in the chat is ignored. Each socket may send one event
+   * per chat every TYPING_THROTTLE_MS; extra events are dropped silently.
    */
   @SubscribeMessage(ChatEvents.Typing)
   async handleTyping(
@@ -100,6 +110,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!userId || typeof chatId !== 'number' || !Number.isInteger(chatId)) {
       return;
     }
+    if (this.isTypingThrottled(client, chatId)) return;
     if (!(await this.chatService.isMember(chatId, userId))) return;
 
     const memberIds = await this.chatService.getMemberIds(chatId);
@@ -107,6 +118,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (others.length === 0) return;
     const event: TypingEvent = { chatId, userId };
     this.toUsers(others).emit(ChatEvents.Typing, event);
+  }
+
+  /** Records this event and says whether it came too soon after the last. */
+  private isTypingThrottled(client: ChatSocket, chatId: number): boolean {
+    const now = Date.now();
+    const seen = (client.data.lastTypingAt ??= new Map<number, number>());
+    const last = seen.get(chatId);
+    if (last !== undefined && now - last < TYPING_THROTTLE_MS) return true;
+    seen.set(chatId, now);
+    return false;
   }
 
   emitChatCreated(memberIds: number[], chatId: number): void {
