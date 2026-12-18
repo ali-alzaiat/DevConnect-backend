@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { ChatService } from './chat.service';
+import { ConfigService } from '@nestjs/config';
 import { ChatPresenceService } from './chat-presence.service';
 
 const now = new Date('2026-12-18T10:00:00Z');
@@ -81,6 +82,7 @@ describe('ChatService', () => {
         ChatService,
         ChatPresenceService,
         { provide: PrismaService, useValue: prisma },
+        { provide: ConfigService, useValue: { get: () => undefined } },
       ],
     }).compile();
 
@@ -119,7 +121,7 @@ describe('ChatService', () => {
       prisma.chat.findMany.mockResolvedValue([makeChat()]);
       // MySQL COUNT(*) comes back as a bigint
       prisma.$queryRaw.mockResolvedValue([{ chatId: 1, unread: BigInt(3) }]);
-      presence.connect(2);
+      await presence.connect(2);
 
       const page = await service.getChats(1);
 

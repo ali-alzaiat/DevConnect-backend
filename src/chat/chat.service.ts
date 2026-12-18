@@ -102,12 +102,15 @@ export class ChatService {
       page.map((chat) => chat.id),
       userId,
     );
+    const online = await this.presence.onlineUsers(
+      page.flatMap((chat) => chat.members.map((member) => member.userId)),
+    );
     const last = page.at(-1);
 
     return {
       data: page.map((chat) =>
         mapChatToDTO(chat, userId, unread.get(chat.id) ?? 0, (id) =>
-          this.presence.isOnline(id),
+          online.has(id),
         ),
       ),
       nextCursor:
@@ -326,9 +329,12 @@ export class ChatService {
     chat: ChatWithRelations,
     userId: number,
   ): Promise<ChatResponseDto> {
-    const unread = await this.countUnread([chat.id], userId);
+    const [unread, online] = await Promise.all([
+      this.countUnread([chat.id], userId),
+      this.presence.onlineUsers(chat.members.map((member) => member.userId)),
+    ]);
     return mapChatToDTO(chat, userId, unread.get(chat.id) ?? 0, (id) =>
-      this.presence.isOnline(id),
+      online.has(id),
     );
   }
 }

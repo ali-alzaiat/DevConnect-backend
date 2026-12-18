@@ -1,5 +1,6 @@
 import { JwtService } from '@nestjs/jwt';
 import { ChatGateway } from './chat.gateway';
+import { ConfigService } from '@nestjs/config';
 import { ChatPresenceService } from './chat-presence.service';
 import { ChatService } from './chat.service';
 
@@ -25,7 +26,9 @@ describe('ChatGateway', () => {
     gateway = new ChatGateway(
       jwtService as unknown as JwtService,
       chatService as unknown as ChatService,
-      new ChatPresenceService(),
+      new ChatPresenceService({
+        get: () => undefined,
+      } as unknown as ConfigService),
     );
     gateway.server = { to } as unknown as ChatGateway['server'];
   });

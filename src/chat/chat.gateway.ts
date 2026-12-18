@@ -49,7 +49,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     client.data.userId = userId;
     await client.join(userRoom(userId));
 
-    if (this.presence.connect(userId)) {
+    if (await this.presence.connect(userId)) {
       await this.broadcastPresence(userId, true);
     }
   }
@@ -58,7 +58,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const userId = client.data.userId;
     if (!userId) return;
 
-    if (this.presence.disconnect(userId)) {
+    if (await this.presence.disconnect(userId)) {
       await this.broadcastPresence(userId, false);
     }
   }

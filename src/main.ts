@@ -33,7 +33,10 @@ async function bootstrap() {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
   });
-  app.useWebSocketAdapter(new SocketIoAdapter(app, frontendUrl));
+  const socketAdapter = new SocketIoAdapter(app, frontendUrl);
+  const redisUrl = configService.get<string>('REDIS_URL');
+  if (redisUrl) await socketAdapter.connectToRedis(redisUrl);
+  app.useWebSocketAdapter(socketAdapter);
 
   const logger = app.get<LoggerService>(WINSTON_MODULE_NEST_PROVIDER);
 
