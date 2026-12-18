@@ -3,6 +3,7 @@ import { ArticleService } from './article.service';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { NotFoundException, ForbiddenException } from '@nestjs/common';
+import { WebhookService } from 'src/webhook/webhook.service';
 
 describe('ArticleService', () => {
   let service: ArticleService;
@@ -12,11 +13,13 @@ describe('ArticleService', () => {
   };
 
   let cacheManager: Record<string, jest.Mock>;
+  const webhooks = { emit: jest.fn() };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ArticleService,
+        { provide: WebhookService, useValue: webhooks },
         {
           provide: PrismaService,
           useValue: {
@@ -103,6 +106,11 @@ describe('ArticleService', () => {
       );
       expect(result.id).toBe(1);
       expect(cacheManager.set).toHaveBeenCalled();
+      expect(webhooks.emit).toHaveBeenCalledWith(
+        1,
+        'article.published',
+        expect.objectContaining({ id: 1, title: 'Test' }),
+      );
     });
   });
 

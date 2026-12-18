@@ -14,6 +14,9 @@ import { ProjectModule } from './project/project.module';
 import { AuthModule } from './auth/auth.module';
 import { UserModule } from './user/user.module';
 import { ChatModule } from './chat/chat.module';
+import { ApiTokenModule } from './api-token/api-token.module';
+import { WebhookModule } from './webhook/webhook.module';
+import { McpModule } from './mcp/mcp.module';
 import { JwtAuthGuard } from './auth/guard/jwt-auth.guard';
 import { RolesGuard } from './auth/guard/roles.guard';
 import { JwtModule } from '@nestjs/jwt';
@@ -49,6 +52,9 @@ import { HttpThrottlerGuard } from './common/throttler/http-throttler.guard';
     AuthModule,
     UserModule,
     ChatModule,
+    ApiTokenModule,
+    WebhookModule,
+    McpModule,
     ThrottlerModule.forRootAsync({
       useFactory: throttlerOptions,
       inject: [ConfigService],

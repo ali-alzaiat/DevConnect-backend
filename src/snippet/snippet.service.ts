@@ -17,6 +17,7 @@ import { UpdateSnippetDto } from './dto/update-snippet.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ItemPermission } from 'src/types/item-permission';
+import { WebhookService } from 'src/webhook/webhook.service';
 
 @Injectable()
 export class SnippetService {
@@ -24,6 +25,7 @@ export class SnippetService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private webhooks: WebhookService,
   ) {}
 
   private async getSnippetCacheVersion(): Promise<number> {
@@ -223,7 +225,9 @@ export class SnippetService {
     this.logger.log(`Created new snippet with ID ${newSnippet.id}`);
     await this.invalidateSnippetCache();
 
-    return mapSnippetToDTO(newSnippet);
+    const dto = mapSnippetToDTO(newSnippet);
+    this.webhooks.emit(newSnippet.creatorId, 'snippet.published', dto);
+    return dto;
   }
 
   async deleteSnippet(id: number, userId: number) {
@@ -242,6 +246,10 @@ export class SnippetService {
     });
     this.logger.log(`deleted snippet with id ${id}`);
     await this.invalidateSnippetCache();
+    this.webhooks.emit(snippet.creatorId, 'snippet.deleted', {
+      id,
+      name: snippet.name,
+    });
   }
 
   async updateSnippet(
@@ -298,6 +306,9 @@ export class SnippetService {
     this.logger.log(`Updated snippet with id ${id}`);
     await this.invalidateSnippetCache();
 
-    return mapSnippetToDTO(snippet);
+    const dto = mapSnippetToDTO(snippet);
+    // Webhooks belong to the creator, also when an editor made the change
+    this.webhooks.emit(snippet.creatorId, 'snippet.updated', dto);
+    return dto;
   }
 }

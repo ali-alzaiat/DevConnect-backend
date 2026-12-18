@@ -3,6 +3,7 @@ import { ArticleController } from './article.controller';
 import { ArticleService } from './article.service';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { WebhookService } from 'src/webhook/webhook.service';
 
 describe('ArticleController', () => {
   let controller: ArticleController;
@@ -12,6 +13,7 @@ describe('ArticleController', () => {
       controllers: [ArticleController],
       providers: [
         ArticleService,
+        { provide: WebhookService, useValue: { emit: jest.fn() } },
         {
           provide: PrismaService,
           useValue: {

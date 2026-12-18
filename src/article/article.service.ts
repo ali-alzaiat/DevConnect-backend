@@ -17,6 +17,7 @@ import { updateArticleDto } from './dto/update-article.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ItemPermission } from 'src/types/item-permission';
+import { WebhookService } from 'src/webhook/webhook.service';
 
 @Injectable()
 export class ArticleService {
@@ -24,6 +25,7 @@ export class ArticleService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private webhooks: WebhookService,
   ) {}
 
   private async getArticleVersion(): Promise<number> {
@@ -219,7 +221,9 @@ export class ArticleService {
 
     await this.invalidateArticlesCache();
 
-    return mapArticleToDTO(newArticle);
+    const dto = mapArticleToDTO(newArticle);
+    this.webhooks.emit(newArticle.authorId, 'article.published', dto);
+    return dto;
   }
 
   async updateArticle(
@@ -244,7 +248,10 @@ export class ArticleService {
     });
     this.logger.log(`Updated article with ID ${articleId}`);
     await this.invalidateArticlesCache();
-    return mapArticleToDTO(updatedArticle);
+    const dto = mapArticleToDTO(updatedArticle);
+    // Webhooks belong to the author, also when an editor made the change
+    this.webhooks.emit(updatedArticle.authorId, 'article.updated', dto);
+    return dto;
   }
 
   async deleteArticle(id: number, userId: number): Promise<void> {
@@ -263,5 +270,9 @@ export class ArticleService {
     });
     this.logger.log(`Deleted article with ID ${id}`);
     await this.invalidateArticlesCache();
+    this.webhooks.emit(article.authorId, 'article.deleted', {
+      id,
+      title: article.title,
+    });
   }
 }

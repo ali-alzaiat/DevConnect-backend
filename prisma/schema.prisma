@@ -39,6 +39,72 @@ model User {
   tasks       Task[]
 
   passwordResetTokens PasswordResetToken[]
+
+  // Developer platform: personal API tokens and outgoing webhooks
+  apiTokens ApiToken[]
+  webhooks  Webhook[]
+}
+
+// Personal API tokens for scripts, CI and MCP clients. Like password reset
+// tokens, only a SHA-256 hash is stored; the token itself is shown once.
+model ApiToken {
+  id         Int       @id @default(autoincrement())
+  name       String    @db.VarChar(100)
+  // First characters of the token (e.g. "dc_pat_Ab12"), shown in the UI so
+  // people can tell their tokens apart
+  prefix     String    @db.VarChar(16)
+  tokenHash  String    @unique @db.VarChar(64)
+  // Array of scope strings, e.g. ["articles:read", "snippets:write"]
+  scopes     Json
+  expiresAt  DateTime?
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Outgoing webhook: DevConnect POSTs a signed JSON payload to url whenever
+// one of the owner's articles or snippets is published, updated or deleted.
+model Webhook {
+  id        Int      @id @default(autoincrement())
+  url       String   @db.VarChar(2048)
+  // HMAC-SHA256 signing secret. Kept in plain text because the server needs
+  // it to sign every delivery.
+  secret    String   @db.VarChar(64)
+  // Array of event names, e.g. ["article.published", "snippet.deleted"]
+  events    Json
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  deliveries WebhookDelivery[]
+
+  @@index([userId])
+}
+
+// One row per delivery attempt, so the owner can see what was sent and why
+// it failed. Only the latest rows per webhook are kept.
+model WebhookDelivery {
+  id         Int      @id @default(autoincrement())
+  deliveryId String   @db.VarChar(36)
+  event      String   @db.VarChar(64)
+  attempt    Int
+  success    Boolean
+  statusCode Int?
+  error      String?  @db.VarChar(500)
+  durationMs Int
+  createdAt  DateTime @default(now())
+
+  webhookId Int
+  webhook   Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([webhookId, id])
 }
 
 // Single-use password reset tokens. Only a SHA-256 hash of the token is stored,

@@ -3,6 +3,7 @@ import { SnippetService } from './snippet.service';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { NotFoundException, ForbiddenException } from '@nestjs/common';
+import { WebhookService } from 'src/webhook/webhook.service';
 
 describe('SnippetService', () => {
   let service: SnippetService;
@@ -31,6 +32,7 @@ describe('SnippetService', () => {
         SnippetService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: CACHE_MANAGER, useValue: mockCacheManager },
+        { provide: WebhookService, useValue: { emit: jest.fn() } },
       ],
     }).compile();
 
