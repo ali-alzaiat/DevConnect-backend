@@ -3,6 +3,7 @@ import { ArticleController } from './article.controller';
 import { ArticleService } from './article.service';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { mockFullTextSearch } from 'src/common/full-text/testing/full-text-search.mock';
 
 describe('ArticleController', () => {
   let controller: ArticleController;
@@ -12,6 +13,7 @@ describe('ArticleController', () => {
       controllers: [ArticleController],
       providers: [
         ArticleService,
+        mockFullTextSearch().provider,
         {
           provide: PrismaService,
           useValue: {

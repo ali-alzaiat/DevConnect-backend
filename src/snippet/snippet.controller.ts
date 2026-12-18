@@ -34,7 +34,8 @@ export class SnippetController {
     name: 'q',
     required: false,
     type: String,
-    description: 'Search snippets by name, description, or tag',
+    description:
+      'Search snippets by name, description, code or tag, best match first',
   })
   @ApiPaginatedResponse(SnippetResponseDTO)
   async getAllSnippets(

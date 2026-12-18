@@ -17,6 +17,10 @@ import { UpdateSnippetDto } from './dto/update-snippet.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ItemPermission } from 'src/types/item-permission';
+import {
+  FullTextSearchService,
+  sortByRank,
+} from 'src/common/full-text/full-text-search.service';
 
 @Injectable()
 export class SnippetService {
@@ -24,6 +28,7 @@ export class SnippetService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private fullText: FullTextSearchService,
   ) {}
 
   private async getSnippetCacheVersion(): Promise<number> {
@@ -67,32 +72,41 @@ export class SnippetService {
       return cachedData;
     }
 
-    const where: Prisma.SnippetWhereInput = {
-      // Users only see snippets they created or that are shared with them;
-      // admins see everything
-      ...(userId && (await this.isAdmin(userId))
-        ? {}
-        : {
-            OR: [{ creatorId: userId }, { permissions: { some: { userId } } }],
-          }),
-      ...(q
-        ? {
-            AND: [
-              {
+    // Searches with an indexable word are ranked by the FULLTEXT index; the
+    // page of ids it returns already applies the visibility rule below
+    const ranked = await this.fullText.rankSnippets(q, { page, limit, userId });
+
+    const where: Prisma.SnippetWhereInput = ranked
+      ? { id: { in: ranked.ids } }
+      : {
+          // Users only see snippets they created or that are shared with them;
+          // admins see everything
+          ...(userId && (await this.isAdmin(userId))
+            ? {}
+            : {
                 OR: [
-                  { name: { contains: q } },
-                  { description: { contains: q } },
-                  { tags: { some: { name: { contains: q } } } },
+                  { creatorId: userId },
+                  { permissions: { some: { userId } } },
                 ],
-              },
-            ],
-          }
-        : {}),
-    };
+              }),
+          ...(q
+            ? {
+                AND: [
+                  {
+                    OR: [
+                      { name: { contains: q } },
+                      { description: { contains: q } },
+                      { tags: { some: { name: { contains: q } } } },
+                    ],
+                  },
+                ],
+              }
+            : {}),
+        };
 
     const [snippets, total] = await Promise.all([
       this.prisma.snippet.findMany({
-        skip: (page - 1) * limit,
+        skip: ranked ? 0 : (page - 1) * limit,
         take: limit,
         orderBy: { createdAt: Prisma.SortOrder.desc },
         where,
@@ -103,11 +117,12 @@ export class SnippetService {
           tags: true,
         },
       }),
-      this.prisma.snippet.count({ where }),
+      ranked ? ranked.total : this.prisma.snippet.count({ where }),
     ]);
 
     const data = snippets.map(mapSnippetToDTO);
     const totalPages = Math.ceil(total / limit);
+    if (ranked) sortByRank(data, ranked.ids);
 
     const res: PaginatedResponseDto<SnippetResponseDTO> = {
       data,

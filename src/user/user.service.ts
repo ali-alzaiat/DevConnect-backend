@@ -11,12 +11,19 @@ import { CreateUserDto } from './dto/create-user.dto';
 import * as bcrypt from 'bcrypt';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { UserResponseDTO } from './dto/user-response.dto';
+import {
+  FullTextSearchService,
+  sortByRank,
+} from 'src/common/full-text/full-text-search.service';
 
 @Injectable()
 export class UserService {
   private readonly logger: LoggerService = new Logger(UserService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly fullText: FullTextSearchService,
+  ) {}
 
   async create(createUserDto: CreateUserDto) {
     const hashedPassword = await bcrypt.hash(createUserDto.password, 10);
@@ -48,15 +55,25 @@ export class UserService {
     limit: number = 10,
     q?: string,
   ): Promise<PaginatedResponseDto<UserResponseDTO>> {
-    const where: Prisma.UserWhereInput = q
-      ? {
-          OR: [{ name: { contains: q } }, { email: { contains: q } }],
-        }
-      : {};
+    // Searches with an indexable word are ranked by the FULLTEXT index on
+    // name, plus the start of the email address
+    const ranked = await this.fullText.rankUsers(q, {
+      page,
+      limit,
+      matchEmail: true,
+    });
+
+    const where: Prisma.UserWhereInput = ranked
+      ? { id: { in: ranked.ids } }
+      : q
+        ? {
+            OR: [{ name: { contains: q } }, { email: { contains: q } }],
+          }
+        : {};
 
     const [users, total] = await Promise.all([
       this.prisma.user.findMany({
-        skip: (page - 1) * limit,
+        skip: ranked ? 0 : (page - 1) * limit,
         take: limit,
         orderBy: { name: Prisma.SortOrder.asc },
         where,
@@ -74,10 +91,11 @@ export class UserService {
           },
         },
       }),
-      this.prisma.user.count({ where }),
+      ranked ? ranked.total : this.prisma.user.count({ where }),
     ]);
 
     const totalPages = Math.ceil(total / limit);
+    if (ranked) sortByRank(users, ranked.ids);
 
     this.logger.log(`Fetched ${users.length} users (Total: ${total})`);
 

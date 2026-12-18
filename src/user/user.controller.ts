@@ -53,7 +53,8 @@ export class UserController {
     name: 'q',
     required: false,
     type: String,
-    description: 'Search users by name or email',
+    description:
+      'Search users by name or the start of their email, best match first',
   })
   @ApiPaginatedResponse(UserResponseDTO)
   findAllUsers(
