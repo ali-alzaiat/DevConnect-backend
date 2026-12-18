@@ -4,6 +4,7 @@ import { Type } from 'class-transformer';
 import {
   IsDate,
   IsEnum,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -38,4 +39,12 @@ export class Task {
   @ApiProperty()
   @IsEnum(TaskStatus)
   status: TaskStatusEnum;
+
+  @IsInt()
+  @IsOptional()
+  @ApiProperty({
+    required: false,
+    description: 'Position within its status column, starting at 0',
+  })
+  order?: number;
 }

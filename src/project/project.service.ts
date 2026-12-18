@@ -207,7 +207,7 @@ export class ProjectService {
   }
 
   /** Throws unless the user owns the project, has EDIT access, or is an admin */
-  private async assertCanModify(id: number, userId: number) {
+  async assertCanModify(id: number, userId: number) {
     const admin = await this.isAdmin(userId);
     if (admin) return;
     const project = await this.prisma.project.findFirst({
