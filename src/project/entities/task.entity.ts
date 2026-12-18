@@ -58,13 +58,12 @@ export class Task {
   @ApiProperty({ enum: TaskType, enumName: 'TaskType', required: false })
   type?: TaskType;
 
-  /** Read-only: who the task is assigned to, or null when nobody is */
+  /** Who the task is assigned to, or null when nobody is (set via assigneeId) */
   @IsOptional()
   @ApiProperty({
     type: TaskAssignee,
     nullable: true,
     required: false,
-    readOnly: true,
   })
   assignee?: TaskAssignee | null;
 }
