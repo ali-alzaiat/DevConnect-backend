@@ -79,6 +79,9 @@ model Article {
 
   // Permissions
   permissions ArticlePermission[]
+
+  // Serves "my articles, newest first" list queries
+  @@index([authorId, createdAt])
 }
 
 model Project {
@@ -95,6 +98,9 @@ model Project {
 
   // Permissions
   permissions ProjectPermission[]
+
+  // Serves "my projects, newest first" list queries
+  @@index([ownerId, createdAt])
 }
 
 model Task {
@@ -112,6 +118,9 @@ model Task {
   // Relation to Project
   projectId Int
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  // Serves loading a project's tasks and grouping them by kanban column
+  @@index([projectId, status])
 }
 
 enum TaskStatus {
@@ -143,6 +152,9 @@ model Snippet {
 
   // Permissions
   permissions SnippetPermission[]
+
+  // Serves "my snippets, newest first" list queries
+  @@index([creatorId, createdAt])
 }
 
 model Tag {
