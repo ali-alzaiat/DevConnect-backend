@@ -19,8 +19,12 @@ import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ProjectListItemDto } from './dto/project-list-item.dto';
-import { ProjectListingFilter } from 'src/types/project-list-filters';
+import {
+  PROJECT_SORT_FIELDS,
+  ProjectListingFilter,
+} from 'src/types/project-list-filters';
 import { ApiPaginatedResponse } from 'src/common/decorators/ApiPaginatedResponse';
+import { ApiCursorQuery } from 'src/common/decorators/ApiCursorQuery';
 
 @ApiTags('Projects')
 @Controller('project')
@@ -47,6 +51,7 @@ export class ProjectController {
     name: 'sortBy',
     required: false,
     type: String,
+    enum: PROJECT_SORT_FIELDS,
     description: 'Field to sort by',
     example: 'updatedAt',
   })
@@ -77,6 +82,7 @@ export class ProjectController {
     format: 'date-time',
     description: 'Filter projects updated before this date',
   })
+  @ApiCursorQuery()
   @ApiPaginatedResponse(ProjectListItemDto)
   async getAllProjects(
     @Query() filters: ProjectListingFilter,

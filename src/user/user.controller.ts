@@ -25,6 +25,7 @@ import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { ApiPaginatedResponse } from 'src/common/decorators/ApiPaginatedResponse';
+import { ApiCursorQuery } from 'src/common/decorators/ApiCursorQuery';
 import { UserResponseDTO } from './dto/user-response.dto';
 import { Roles } from 'src/auth/decorator/roles.decorator';
 
@@ -55,13 +56,15 @@ export class UserController {
     type: String,
     description: 'Search users by name or email',
   })
+  @ApiCursorQuery()
   @ApiPaginatedResponse(UserResponseDTO)
   findAllUsers(
     @Query('page') page: number = 1,
     @Query('limit') limit: number = 10,
     @Query('q') q?: string,
+    @Query('cursor') cursor?: string,
   ): Promise<PaginatedResponseDto<UserResponseDTO>> {
-    return this.userService.findAll(page, limit, q);
+    return this.userService.findAll(page, limit, q, cursor);
   }
 
   @Get('id/:id')

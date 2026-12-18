@@ -17,6 +17,17 @@ import CreateSnippetDTO from './dto/create-snippet.dto';
 import { UpdateSnippetDto } from './dto/update-snippet.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
+import {
+  decodeCursor,
+  keysetOrderBy,
+  keysetWhere,
+  pageMeta,
+  takePage,
+} from 'src/common/pagination/cursor';
+
+/** Snippets list newest first; id breaks ties between equal timestamps */
+const SNIPPET_SORT = 'createdAt';
+const SNIPPET_ORDER = 'desc';
 import { ItemPermission } from 'src/types/item-permission';
 
 @Injectable()
@@ -46,10 +57,12 @@ export class SnippetService {
     limit: number,
     q: string | undefined,
     userId: number,
+    cursor?: string,
   ) {
     const version = await this.getSnippetCacheVersion();
     // "list" in the key keeps entries cached in the old full shape from being served
-    return `snippets_list_version_${version}_u${userId}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    const position = cursor ? `c_${cursor}` : `page_${page}`;
+    return `snippets_list_version_${version}_u${userId}_${position}_limit_${limit}_q_${q ?? ''}`;
   }
 
   async getAllSnippets(
@@ -57,8 +70,19 @@ export class SnippetService {
     limit: number = 10,
     q?: string,
     userId?: number,
+    cursor?: string,
   ): Promise<PaginatedResponseDto<SnippetListItemDto>> {
-    const cacheKey = await this.getCacheKey(page, limit, q, userId ?? 0);
+    // Validate the cursor before touching the cache, so a bad one always 400s
+    const after = cursor
+      ? decodeCursor(cursor, SNIPPET_SORT, SNIPPET_ORDER)
+      : undefined;
+    const cacheKey = await this.getCacheKey(
+      page,
+      limit,
+      q,
+      userId ?? 0,
+      cursor,
+    );
     const cachedData: PaginatedResponseDto<SnippetListItemDto> | undefined =
       await this.cacheManager.get(cacheKey);
 
@@ -92,12 +116,16 @@ export class SnippetService {
         : {}),
     };
 
-    const [snippets, total] = await Promise.all([
+    // With a cursor the query seeks past the last row seen and skips the
+    // count; without one it serves page numbers and counts the total
+    const [rows, total] = await Promise.all([
       this.prisma.snippet.findMany({
-        skip: (page - 1) * limit,
-        take: limit,
-        orderBy: { createdAt: Prisma.SortOrder.desc },
-        where,
+        ...(after ? {} : { skip: (page - 1) * limit }),
+        take: limit + 1,
+        orderBy: keysetOrderBy(SNIPPET_SORT, SNIPPET_ORDER),
+        where: after
+          ? { AND: [where, keysetWhere(SNIPPET_SORT, SNIPPET_ORDER, after)] }
+          : where,
         // code is read only to build the preview; the response carries the
         // first lines, not the whole file
         select: {
@@ -110,25 +138,30 @@ export class SnippetService {
           tags: { select: { name: true } },
         },
       }),
-      this.prisma.snippet.count({ where }),
+      after ? undefined : this.prisma.snippet.count({ where }),
     ]);
-
+    const { rows: snippets, nextCursor } = takePage(
+      rows,
+      limit,
+      SNIPPET_SORT,
+      SNIPPET_ORDER,
+    );
     const data = snippets.map(mapSnippetToListItem);
-    const totalPages = Math.ceil(total / limit);
 
     const res: PaginatedResponseDto<SnippetListItemDto> = {
       data,
-      meta: {
-        page,
+      meta: pageMeta(
         limit,
-        total,
-        totalPages,
-      },
+        nextCursor,
+        total === undefined ? undefined : { page, total },
+      ),
     };
 
     await this.cacheManager.set(cacheKey, res);
 
-    this.logger.log(`Fetched ${data.length} snippets (Total: ${total})`);
+    this.logger.log(
+      `Fetched ${data.length} snippets (Total: ${total ?? 'not counted'})`,
+    );
 
     return res;
   }
