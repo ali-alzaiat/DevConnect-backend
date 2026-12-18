@@ -23,6 +23,13 @@ import { ProjectResponseDto } from './dto/project-response.dto';
 import { ProjectListingFilter } from 'src/types/project-list-filters';
 import { ItemPermission } from 'src/types/item-permission';
 import { PermissionLevel } from '@prisma/client';
+import {
+  decodeCursor,
+  keysetOrderBy,
+  keysetWhere,
+  pageMeta,
+  takePage,
+} from 'src/common/pagination/cursor';
 
 @Injectable()
 export class ProjectService {
@@ -103,7 +110,10 @@ export class ProjectService {
       sortBy = 'updatedAt',
       sortOrder = 'desc',
       searchTerm,
+      cursor,
     } = filters;
+    // Validate the cursor before touching the cache, so a bad one always 400s
+    const after = cursor ? decodeCursor(cursor, sortBy, sortOrder) : undefined;
     const cacheKey = await this.getCacheKey(filters, userId);
     const cachedData: PaginatedResponseDto<ProjectListItemDto> | undefined =
       await this.cacheManager.get(cacheKey);
@@ -135,12 +145,16 @@ export class ProjectService {
         : {}),
     };
 
-    const [projects, total] = await Promise.all([
+    // With a cursor the query seeks past the last row seen and skips the
+    // count; without one it serves page numbers and counts the total
+    const [rows, total] = await Promise.all([
       this.prisma.project.findMany({
-        skip: (page - 1) * limit,
-        take: limit,
-        orderBy: { [sortBy]: sortOrder },
-        where,
+        ...(after ? {} : { skip: (page - 1) * limit }),
+        take: limit + 1,
+        orderBy: keysetOrderBy(sortBy, sortOrder),
+        where: after
+          ? { AND: [where, keysetWhere(sortBy, sortOrder, after)] }
+          : where,
         select: {
           id: true,
           title: true,
@@ -150,8 +164,14 @@ export class ProjectService {
           owner: { select: { id: true, name: true } },
         },
       }),
-      this.prisma.project.count({ where }),
+      after ? undefined : this.prisma.project.count({ where }),
     ]);
+    const { rows: projects, nextCursor } = takePage(
+      rows,
+      limit,
+      sortBy,
+      sortOrder,
+    );
 
     // Cards only show how many tasks sit in each column, so count them in
     // one grouped query instead of loading every task of every project
@@ -168,20 +188,17 @@ export class ProjectService {
         countTasks(taskGroups.filter((g) => g.projectId === project.id)),
       ),
     );
-    const totalPages = Math.ceil(total / limit);
-
     const res: PaginatedResponseDto<ProjectListItemDto> = {
       data,
-      meta: {
-        page,
+      meta: pageMeta(
         limit,
-        total,
-        totalPages,
-      },
+        nextCursor,
+        total === undefined ? undefined : { page, total },
+      ),
     };
 
     this.logger.log(
-      `Fetched ${projects.length} projects from database (Total: ${total})`,
+      `Fetched ${projects.length} projects from database (Total: ${total ?? 'not counted'})`,
     );
     await this.cacheManager.set(cacheKey, res);
     return res;

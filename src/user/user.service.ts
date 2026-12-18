@@ -12,6 +12,18 @@ import * as bcrypt from 'bcrypt';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { UserResponseDTO } from './dto/user-response.dto';
 
+import {
+  decodeCursor,
+  keysetOrderBy,
+  keysetWhere,
+  pageMeta,
+  takePage,
+} from 'src/common/pagination/cursor';
+
+/** People list A to Z; id breaks ties between equal names */
+const USER_SORT = 'name';
+const USER_ORDER = 'asc';
+
 @Injectable()
 export class UserService {
   private readonly logger: LoggerService = new Logger(UserService.name);
@@ -47,19 +59,27 @@ export class UserService {
     page: number = 1,
     limit: number = 10,
     q?: string,
+    cursor?: string,
   ): Promise<PaginatedResponseDto<UserResponseDTO>> {
+    const after = cursor
+      ? decodeCursor(cursor, USER_SORT, USER_ORDER)
+      : undefined;
     const where: Prisma.UserWhereInput = q
       ? {
           OR: [{ name: { contains: q } }, { email: { contains: q } }],
         }
       : {};
 
-    const [users, total] = await Promise.all([
+    // With a cursor the query seeks past the last row seen and skips the
+    // count; without one it serves page numbers and counts the total
+    const [rows, total] = await Promise.all([
       this.prisma.user.findMany({
-        skip: (page - 1) * limit,
-        take: limit,
-        orderBy: { name: Prisma.SortOrder.asc },
-        where,
+        ...(after ? {} : { skip: (page - 1) * limit }),
+        take: limit + 1,
+        orderBy: keysetOrderBy(USER_SORT, USER_ORDER),
+        where: after
+          ? { AND: [where, keysetWhere(USER_SORT, USER_ORDER, after)] }
+          : where,
         select: {
           id: true,
           name: true,
@@ -74,21 +94,26 @@ export class UserService {
           },
         },
       }),
-      this.prisma.user.count({ where }),
+      after ? undefined : this.prisma.user.count({ where }),
     ]);
+    const { rows: users, nextCursor } = takePage(
+      rows,
+      limit,
+      USER_SORT,
+      USER_ORDER,
+    );
 
-    const totalPages = Math.ceil(total / limit);
-
-    this.logger.log(`Fetched ${users.length} users (Total: ${total})`);
+    this.logger.log(
+      `Fetched ${users.length} users (Total: ${total ?? 'not counted'})`,
+    );
 
     return {
       data: users,
-      meta: {
-        page,
+      meta: pageMeta(
         limit,
-        total,
-        totalPages,
-      },
+        nextCursor,
+        total === undefined ? undefined : { page, total },
+      ),
     };
   }
 

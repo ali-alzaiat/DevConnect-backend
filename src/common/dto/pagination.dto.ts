@@ -1,17 +1,33 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class PaginationMetaDto {
-  @ApiProperty()
-  page: number;
+  @ApiPropertyOptional({
+    description:
+      'Page number, only on page-number requests (no cursor). Absent on cursor pages.',
+  })
+  page?: number;
 
   @ApiProperty()
   limit: number;
 
-  @ApiProperty()
-  total: number;
+  @ApiPropertyOptional({
+    description:
+      'Total matching items. Counted only for requests without a cursor, so later cursor pages skip the count.',
+  })
+  total?: number;
 
-  @ApiProperty()
-  totalPages: number;
+  @ApiPropertyOptional({
+    description: 'Total pages. Present only when total is.',
+  })
+  totalPages?: number;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Pass as ?cursor= to get the next page. null on the last page.',
+  })
+  nextCursor: string | null;
 }
 
 export class PaginatedResponseDto<T> {

@@ -20,6 +20,7 @@ import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import SnippetListItemDto from './dto/snippet-list-item.dto';
 import { ApiPaginatedResponse } from 'src/common/decorators/ApiPaginatedResponse';
+import { ApiCursorQuery } from 'src/common/decorators/ApiCursorQuery';
 
 @ApiTags('Snippets')
 @Controller('snippet')
@@ -37,18 +38,21 @@ export class SnippetController {
     type: String,
     description: 'Search snippets by name, description, or tag',
   })
+  @ApiCursorQuery()
   @ApiPaginatedResponse(SnippetListItemDto)
   async getAllSnippets(
     @Query('page') page: number = 1,
     @Query('limit') limit: number = 10,
     @CurrentUser() user: UserEntity,
     @Query('q') q?: string,
+    @Query('cursor') cursor?: string,
   ): Promise<PaginatedResponseDto<SnippetListItemDto>> {
     return await this.snippetService.getAllSnippets(
       page,
       limit,
       q,
       user.userId,
+      cursor,
     );
   }
 

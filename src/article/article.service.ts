@@ -18,6 +18,17 @@ import { updateArticleDto } from './dto/update-article.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ItemPermission } from 'src/types/item-permission';
+import {
+  decodeCursor,
+  keysetOrderBy,
+  keysetWhere,
+  pageMeta,
+  takePage,
+} from 'src/common/pagination/cursor';
+
+/** Articles list newest first; id breaks ties between equal timestamps */
+const ARTICLE_SORT = 'createdAt';
+const ARTICLE_ORDER = 'desc';
 
 @Injectable()
 export class ArticleService {
@@ -37,10 +48,12 @@ export class ArticleService {
     limit: number,
     q: string | undefined,
     userId?: number,
+    cursor?: string,
   ) {
     const version = await this.getArticleVersion();
     // "list" in the key keeps entries cached in the old full shape from being served
-    return `articles_list_v_${version}_u${userId ?? 0}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    const position = cursor ? `c_${cursor}` : `page_${page}`;
+    return `articles_list_v_${version}_u${userId ?? 0}_${position}_limit_${limit}_q_${q ?? ''}`;
   }
 
   private async incrementArticleVersion() {
@@ -57,8 +70,13 @@ export class ArticleService {
     limit: number = 10,
     q?: string,
     userId?: number,
+    cursor?: string,
   ): Promise<PaginatedResponseDto<ArticleListItemDto>> {
-    const cacheKey = await this.getCacheKey(page, limit, q, userId);
+    // Validate the cursor before touching the cache, so a bad one always 400s
+    const after = cursor
+      ? decodeCursor(cursor, ARTICLE_SORT, ARTICLE_ORDER)
+      : undefined;
+    const cacheKey = await this.getCacheKey(page, limit, q, userId, cursor);
     const cachedData: PaginatedResponseDto<ArticleListItemDto> | undefined =
       await this.cacheManager.get(cacheKey);
 
@@ -92,12 +110,16 @@ export class ArticleService {
         : {}),
     };
 
-    const [articles, total] = await Promise.all([
+    // With a cursor the query seeks past the last row seen and skips the
+    // count; without one it serves page numbers and counts the total
+    const [rows, total] = await Promise.all([
       this.prisma.article.findMany({
-        skip: (page - 1) * limit,
-        take: limit,
-        orderBy: { createdAt: Prisma.SortOrder.desc },
-        where,
+        ...(after ? {} : { skip: (page - 1) * limit }),
+        take: limit + 1,
+        orderBy: keysetOrderBy(ARTICLE_SORT, ARTICLE_ORDER),
+        where: after
+          ? { AND: [where, keysetWhere(ARTICLE_SORT, ARTICLE_ORDER, after)] }
+          : where,
         // content is read only to build the excerpt and reading time; the
         // response carries neither the full content nor unused columns
         select: {
@@ -110,25 +132,29 @@ export class ArticleService {
           author: { select: { id: true, name: true } },
         },
       }),
-      this.prisma.article.count({ where }),
+      after ? undefined : this.prisma.article.count({ where }),
     ]);
-
-    const data = articles.map(mapArticleToListItem);
-    const totalPages = Math.ceil(total / limit);
+    const { rows: articles, nextCursor } = takePage(
+      rows,
+      limit,
+      ARTICLE_SORT,
+      ARTICLE_ORDER,
+    );
 
     const res: PaginatedResponseDto<ArticleListItemDto> = {
-      data,
-      meta: {
-        page,
+      data: articles.map(mapArticleToListItem),
+      meta: pageMeta(
         limit,
-        total,
-        totalPages,
-      },
+        nextCursor,
+        total === undefined ? undefined : { page, total },
+      ),
     };
 
     await this.cacheManager.set(cacheKey, res);
 
-    this.logger.log(`Fetched ${articles.length} articles (Total: ${total})`);
+    this.logger.log(
+      `Fetched ${articles.length} articles (Total: ${total ?? 'not counted'})`,
+    );
 
     return res;
   }
