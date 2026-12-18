@@ -131,6 +131,8 @@ model Snippet {
   name        String
   description String?  @db.Text
   code        String   @db.Text
+  // Shiki grammar id such as "typescript"; null means not chosen yet
+  language    String?  @db.VarChar(32)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
