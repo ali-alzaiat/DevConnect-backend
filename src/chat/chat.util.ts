@@ -1,0 +1,70 @@
+import { Prisma } from '@prisma/client';
+import { ChatResponseDto } from './dto/chat-response.dto';
+import { MessageResponseDto } from './dto/message-response.dto';
+
+export const userSelect = { id: true, name: true } satisfies Prisma.UserSelect;
+
+export const messageInclude = {
+  author: { select: userSelect },
+} satisfies Prisma.MessageInclude;
+
+export const chatInclude = {
+  members: { include: { user: { select: userSelect } } },
+  messages: {
+    orderBy: { id: 'desc' },
+    take: 1,
+    include: messageInclude,
+  },
+} satisfies Prisma.ChatInclude;
+
+export type MessageWithAuthor = Prisma.MessageGetPayload<{
+  include: typeof messageInclude;
+}>;
+
+export type ChatWithRelations = Prisma.ChatGetPayload<{
+  include: typeof chatInclude;
+}>;
+
+export function mapMessageToDTO(
+  message: MessageWithAuthor,
+): MessageResponseDto {
+  return {
+    id: message.id,
+    chatId: message.chatId,
+    content: message.content,
+    createdAt: message.createdAt,
+    author: message.author
+      ? { id: message.author.id, name: message.author.name }
+      : null,
+  };
+}
+
+export function mapChatToDTO(
+  chat: ChatWithRelations,
+  currentUserId: number,
+  unreadCount: number,
+  isOnline: (userId: number) => boolean,
+): ChatResponseDto {
+  const others = chat.members
+    .filter((member) => member.userId !== currentUserId)
+    .map((member) => ({
+      id: member.user.id,
+      name: member.user.name,
+      online: isOnline(member.user.id),
+    }));
+
+  const isGroup = chat.name !== null;
+  // A direct chat is shown under the other person's name
+  const name = chat.name ?? others[0]?.name ?? 'Just you';
+
+  return {
+    id: chat.id,
+    name,
+    isGroup,
+    members: others,
+    lastMessage: chat.messages[0] ? mapMessageToDTO(chat.messages[0]) : null,
+    unreadCount,
+    createdAt: chat.createdAt,
+    updatedAt: chat.updatedAt,
+  };
+}

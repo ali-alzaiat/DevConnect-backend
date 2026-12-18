@@ -1,0 +1,132 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseIntPipe,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
+import { UserEntity } from 'src/user/entities/user.entity';
+import { ChatGateway } from './chat.gateway';
+import { ChatService } from './chat.service';
+import { ChatResponseDto } from './dto/chat-response.dto';
+import { CreateChatDto } from './dto/create-chat.dto';
+import { GetMessagesQueryDto } from './dto/get-messages-query.dto';
+import { MessagePageDto, MessageResponseDto } from './dto/message-response.dto';
+import { SendMessageDto } from './dto/send-message.dto';
+
+@ApiTags('Chats')
+@Controller('chat')
+export class ChatController {
+  constructor(
+    private chatService: ChatService,
+    private chatGateway: ChatGateway,
+  ) {}
+
+  @Get()
+  @HttpCode(200)
+  @ApiOperation({ summary: "Get the current user's chats, most recent first" })
+  @ApiResponse({ status: 200, type: [ChatResponseDto] })
+  getChats(@CurrentUser() user: UserEntity): Promise<ChatResponseDto[]> {
+    return this.chatService.getChats(user.userId);
+  }
+
+  @Post()
+  @ApiOperation({
+    summary: 'Create a chat',
+    description:
+      'Without a name and with one other member this is a direct chat; an existing one is returned with status 200.',
+  })
+  @ApiResponse({ status: 201, type: ChatResponseDto })
+  @ApiResponse({
+    status: 200,
+    type: ChatResponseDto,
+    description: 'Existing direct chat',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid members or missing name' })
+  @ApiResponse({ status: 404, description: 'A member was not found' })
+  async createChat(
+    @Body() body: CreateChatDto,
+    @CurrentUser() user: UserEntity,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<ChatResponseDto> {
+    const { chat, created } = await this.chatService.createChat(
+      body,
+      user.userId,
+    );
+    res.status(created ? 201 : 200);
+    if (created) {
+      const memberIds = chat.members.map((m) => m.id);
+      this.chatGateway.emitChatCreated(memberIds, chat.id);
+    }
+    return chat;
+  }
+
+  @Get(':id')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Get a chat by ID' })
+  @ApiResponse({ status: 200, type: ChatResponseDto })
+  @ApiResponse({ status: 404, description: 'Chat not found' })
+  getChat(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: UserEntity,
+  ): Promise<ChatResponseDto> {
+    return this.chatService.getChat(id, user.userId);
+  }
+
+  @Get(':id/messages')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Get messages in a chat, paged backwards in time' })
+  @ApiResponse({ status: 200, type: MessagePageDto })
+  @ApiResponse({ status: 404, description: 'Chat not found' })
+  getMessages(
+    @Param('id', ParseIntPipe) id: number,
+    @Query() query: GetMessagesQueryDto,
+    @CurrentUser() user: UserEntity,
+  ): Promise<MessagePageDto> {
+    return this.chatService.getMessages(
+      id,
+      user.userId,
+      query.cursor,
+      query.limit,
+    );
+  }
+
+  @Post(':id/messages')
+  @HttpCode(201)
+  @ApiOperation({ summary: 'Send a message to a chat' })
+  @ApiResponse({ status: 201, type: MessageResponseDto })
+  @ApiResponse({ status: 404, description: 'Chat not found' })
+  async sendMessage(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: SendMessageDto,
+    @CurrentUser() user: UserEntity,
+  ): Promise<MessageResponseDto> {
+    const message = await this.chatService.sendMessage(
+      id,
+      user.userId,
+      body.content,
+    );
+    const memberIds = await this.chatService.getMemberIds(id);
+    this.chatGateway.emitMessage(memberIds, message);
+    return message;
+  }
+
+  @Post(':id/read')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Mark all messages in a chat as read' })
+  @ApiResponse({ status: 204, description: 'Marked as read' })
+  @ApiResponse({ status: 404, description: 'Chat not found' })
+  markRead(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: UserEntity,
+  ): Promise<void> {
+    return this.chatService.markRead(id, user.userId);
+  }
+}
