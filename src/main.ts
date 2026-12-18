@@ -5,6 +5,7 @@ import { WINSTON_MODULE_NEST_PROVIDER } from 'nest-winston';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { ConfigService } from '@nestjs/config';
+import * as cookieParser from 'cookie-parser';
 import { SocketIoAdapter } from './common/adapters/socket-io.adapter';
 
 async function bootstrap() {
@@ -15,6 +16,7 @@ async function bootstrap() {
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
   const configService = app.get<ConfigService>(ConfigService);
 
+  app.use(cookieParser());
   app.useGlobalFilters(new PrismaExceptionFilter());
 
   app.useGlobalPipes(
@@ -54,6 +56,11 @@ async function bootstrap() {
         bearerFormat: 'JWT',
       },
       'JWT-auth', // The name of the scheme
+    )
+    .addCookieAuth(
+      'dc_refresh',
+      { type: 'apiKey', in: 'cookie' },
+      'refresh-cookie',
     )
     // This adds the "lock" icon to every endpoint automatically
     .addSecurityRequirements('JWT-auth')

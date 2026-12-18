@@ -85,6 +85,13 @@ REDIS_HOST=localhost
 REDIS_PORT=6379
 PORT=3000
 FRONTEND_URL="http://localhost:5173"
+
+# Optional: sessions
+JWT_ACCESS_TTL="15m"          # access token lifetime
+REFRESH_TOKEN_TTL_DAYS=30     # refresh token lifetime, renewed on every refresh
+COOKIE_SAME_SITE="lax"        # use "none" when the API and frontend are on different sites
+COOKIE_SECURE=true            # set to false only for plain-http dev in browsers that refuse Secure cookies on localhost
+# COOKIE_DOMAIN=".example.com"
 ```
 
 > When running via Docker Compose, the hostnames should point to the service names defined in `docker-compose.yml` (e.g. `mysql`, `redis`).
@@ -143,12 +150,14 @@ src/
 
 ## Key Architectural Concepts
 
-### Stateless JWT Authentication
+### JWT Authentication with Refresh Tokens
 
 1. **Signup** → `POST /v1/auth/signup` — password hashed with bcrypt (10 rounds).
-2. **Login** → `POST /v1/auth/login` — returns a signed JWT (`access_token`).
-3. **Protected routes** — attach `Authorization: Bearer <token>`. The `JwtAuthGuard` validates the token via `JwtStrategy` and populates `req.user`.
-4. **`@CurrentUser()` decorator** — type-safe extraction of the authenticated user in controllers.
+2. **Login** → `POST /v1/auth/login` — returns a short-lived access token (15 minutes) in the body and sets a long-lived refresh token in the `dc_refresh` cookie (httpOnly, Secure, SameSite, path `/v1/auth`).
+3. **Refresh** → `POST /v1/auth/refresh` — exchanges the cookie for a new access token and a new refresh token (rotation). Only a SHA-256 hash of each refresh token is stored. Reusing an already exchanged token after a 30 second grace period revokes that whole session.
+4. **Logout** → `POST /v1/auth/logout` — revokes the session and clears the cookie. A password reset revokes all of the user's sessions.
+5. **Protected routes** — attach `Authorization: Bearer <token>`. The `JwtAuthGuard` validates the token via `JwtStrategy` and populates `req.user`.
+6. **`@CurrentUser()` decorator** — type-safe extraction of the authenticated user in controllers.
 
 ### Cache-Version Pattern
 

@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AuthService } from './auth.service';
+import { RefreshTokenService } from './refresh-token.service';
 import { JwtService } from '@nestjs/jwt';
 import { UserService } from 'src/user/user.service';
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
@@ -39,6 +40,14 @@ describe('AuthService', () => {
 
   const mockMailService = { sendPasswordResetEmail: jest.fn() };
 
+  const refreshExpiry = new Date('2027-01-01T00:00:00Z');
+  const mockRefreshTokenService = {
+    issue: jest.fn(),
+    rotate: jest.fn(),
+    revoke: jest.fn(),
+    revokeAllForUser: jest.fn(),
+  };
+
   const mockConfigService = {
     get: jest.fn((key: string) =>
       key === 'FRONTEND_URL' ? 'http://app.test/' : undefined,
@@ -54,6 +63,7 @@ describe('AuthService', () => {
         { provide: PrismaService, useValue: mockPrisma },
         { provide: MailService, useValue: mockMailService },
         { provide: ConfigService, useValue: mockConfigService },
+        { provide: RefreshTokenService, useValue: mockRefreshTokenService },
       ],
     }).compile();
 
@@ -90,13 +100,21 @@ describe('AuthService', () => {
       mockUserService.findByEmailWithPassword.mockResolvedValue(mockUser);
       (bcrypt.compare as jest.Mock).mockResolvedValue(true);
       mockJwtService.sign.mockReturnValue('mock-jwt-token');
+      mockRefreshTokenService.issue.mockResolvedValue({
+        token: 'refresh-1',
+        expiresAt: refreshExpiry,
+      });
 
       const result = await service.login(loginDto);
 
       expect(result).toEqual({
-        token: 'mock-jwt-token',
-        user: { id: 1, email: 'test@test.com', name: 'Test User' },
+        response: {
+          token: 'mock-jwt-token',
+          user: { id: 1, email: 'test@test.com', name: 'Test User' },
+        },
+        refreshToken: { token: 'refresh-1', expiresAt: refreshExpiry },
       });
+      expect(mockRefreshTokenService.issue).toHaveBeenCalledWith(1);
     });
 
     it('should throw UnauthorizedException if user is not found', async () => {
@@ -116,6 +134,69 @@ describe('AuthService', () => {
       await expect(service.login(loginDto)).rejects.toThrow(
         UnauthorizedException,
       );
+      expect(mockRefreshTokenService.issue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('refresh', () => {
+    it('rotates the refresh token and signs a new access token', async () => {
+      mockRefreshTokenService.rotate.mockResolvedValue({
+        userId: 3,
+        token: 'refresh-2',
+        expiresAt: refreshExpiry,
+      });
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 3,
+        email: 'a@test.com',
+        name: 'A',
+      });
+      mockJwtService.sign.mockReturnValue('new-access');
+
+      const result = await service.refresh('refresh-1');
+
+      expect(mockRefreshTokenService.rotate).toHaveBeenCalledWith('refresh-1');
+      expect(mockJwtService.sign).toHaveBeenCalledWith({
+        sub: 3,
+        email: 'a@test.com',
+      });
+      expect(result).toEqual({
+        response: {
+          token: 'new-access',
+          user: { id: 3, email: 'a@test.com', name: 'A' },
+        },
+        refreshToken: { token: 'refresh-2', expiresAt: refreshExpiry },
+      });
+    });
+
+    it('rejects when the user no longer exists', async () => {
+      mockRefreshTokenService.rotate.mockResolvedValue({
+        userId: 3,
+        token: 'refresh-2',
+        expiresAt: refreshExpiry,
+      });
+      mockPrisma.user.findUnique.mockResolvedValue(null);
+
+      await expect(service.refresh('refresh-1')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('passes rotation failures through', async () => {
+      mockRefreshTokenService.rotate.mockRejectedValue(
+        new UnauthorizedException(),
+      );
+
+      await expect(service.refresh(undefined)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(mockJwtService.sign).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('logout', () => {
+    it('revokes the session behind the cookie', async () => {
+      await service.logout('refresh-1');
+      expect(mockRefreshTokenService.revoke).toHaveBeenCalledWith('refresh-1');
     });
   });
 
@@ -188,6 +269,7 @@ describe('AuthService', () => {
       expect(mockPrisma.passwordResetToken.deleteMany).toHaveBeenCalledWith({
         where: { userId: 7 },
       });
+      expect(mockRefreshTokenService.revokeAllForUser).toHaveBeenCalledWith(7);
     });
 
     it('rejects an unknown token', async () => {
