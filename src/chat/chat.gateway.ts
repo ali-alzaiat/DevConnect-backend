@@ -10,7 +10,7 @@ import { Server, Socket } from 'socket.io';
 import { ChatPresenceService } from './chat-presence.service';
 import { ChatService } from './chat.service';
 import { ChatEvents, PresenceUpdate, userRoom } from './chat.events';
-import { MessageResponseDto } from './dto/message-response.dto';
+import { ChatMessageDto } from './dto/chat-message.dto';
 
 interface ChatSocketData {
   userId?: number;
@@ -63,7 +63,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  emitMessage(memberIds: number[], message: MessageResponseDto): void {
+  emitMessage(memberIds: number[], message: ChatMessageDto): void {
     this.toUsers(memberIds).emit(ChatEvents.MessageNew, message);
   }
 

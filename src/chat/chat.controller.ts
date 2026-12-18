@@ -20,7 +20,7 @@ import { GetChatsQueryDto } from './dto/get-chats-query.dto';
 import { MarkReadDto } from './dto/mark-read.dto';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { GetMessagesQueryDto } from './dto/get-messages-query.dto';
-import { MessagePageDto, MessageResponseDto } from './dto/message-response.dto';
+import { MessagePageDto, ChatMessageDto } from './dto/chat-message.dto';
 import { SendMessageDto } from './dto/send-message.dto';
 
 @ApiTags('Chats')
@@ -110,13 +110,13 @@ export class ChatController {
   @Post(':id/messages')
   @HttpCode(201)
   @ApiOperation({ summary: 'Send a message to a chat' })
-  @ApiResponse({ status: 201, type: MessageResponseDto })
+  @ApiResponse({ status: 201, type: ChatMessageDto })
   @ApiResponse({ status: 404, description: 'Chat not found' })
   async sendMessage(
     @Param('id', ParseIntPipe) id: number,
     @Body() body: SendMessageDto,
     @CurrentUser() user: UserEntity,
-  ): Promise<MessageResponseDto> {
+  ): Promise<ChatMessageDto> {
     const message = await this.chatService.sendMessage(
       id,
       user.userId,

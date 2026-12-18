@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { ChatResponseDto } from './dto/chat-response.dto';
-import { MessageResponseDto } from './dto/message-response.dto';
+import { ChatMessageDto } from './dto/chat-message.dto';
 
 export const userSelect = { id: true, name: true } satisfies Prisma.UserSelect;
 
@@ -25,9 +25,7 @@ export type ChatWithRelations = Prisma.ChatGetPayload<{
   include: typeof chatInclude;
 }>;
 
-export function mapMessageToDTO(
-  message: MessageWithAuthor,
-): MessageResponseDto {
+export function mapMessageToDTO(message: MessageWithAuthor): ChatMessageDto {
   return {
     id: message.id,
     chatId: message.chatId,

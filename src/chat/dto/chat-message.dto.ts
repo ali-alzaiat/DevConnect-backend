@@ -8,7 +8,7 @@ export class ChatUserDto {
   name: string;
 }
 
-export class MessageResponseDto {
+export class ChatMessageDto {
   @ApiProperty()
   id: number;
 
@@ -31,10 +31,10 @@ export class MessageResponseDto {
 
 export class MessagePageDto {
   @ApiProperty({
-    type: [MessageResponseDto],
+    type: [ChatMessageDto],
     description: 'Messages in chronological order (oldest first)',
   })
-  data: MessageResponseDto[];
+  data: ChatMessageDto[];
 
   @ApiProperty({
     type: Number,

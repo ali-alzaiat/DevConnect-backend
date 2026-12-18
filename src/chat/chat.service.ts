@@ -8,7 +8,7 @@ import { ChatPresenceService } from './chat-presence.service';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { ChatPageDto, ChatResponseDto } from './dto/chat-response.dto';
 import { Prisma } from '@prisma/client';
-import { MessagePageDto, MessageResponseDto } from './dto/message-response.dto';
+import { MessagePageDto, ChatMessageDto } from './dto/chat-message.dto';
 import {
   ChatWithRelations,
   chatInclude,
@@ -191,7 +191,7 @@ export class ChatService {
     chatId: number,
     userId: number,
     content: string,
-  ): Promise<MessageResponseDto> {
+  ): Promise<ChatMessageDto> {
     await this.assertMember(chatId, userId);
 
     const message = await this.prisma.$transaction(async (tx) => {

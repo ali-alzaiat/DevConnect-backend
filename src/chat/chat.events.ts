@@ -5,7 +5,7 @@
  * Orval-generated types for them.
  */
 export const ChatEvents = {
-  /** A message was sent in a chat the user belongs to. Payload: MessageResponseDto */
+  /** A message was sent in a chat the user belongs to. Payload: ChatMessageDto */
   MessageNew: 'message:new',
   /** The user was added to a new chat. Payload: { chatId: number } */
   ChatNew: 'chat:new',

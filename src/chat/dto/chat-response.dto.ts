@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { ChatUserDto, MessageResponseDto } from './message-response.dto';
+import { ChatUserDto, ChatMessageDto } from './chat-message.dto';
 
 export class ChatMemberDto extends ChatUserDto {
   @ApiProperty({ description: 'Whether the user currently has the app open' })
@@ -25,8 +25,8 @@ export class ChatResponseDto {
   })
   members: ChatMemberDto[];
 
-  @ApiProperty({ type: MessageResponseDto, nullable: true })
-  lastMessage: MessageResponseDto | null;
+  @ApiProperty({ type: ChatMessageDto, nullable: true })
+  lastMessage: ChatMessageDto | null;
 
   @ApiProperty({
     description: 'Messages from others since the current user last read it',
