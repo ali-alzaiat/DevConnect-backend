@@ -10,6 +10,7 @@ export function mapProjectToDTO(
     title: project.title,
     description: project.description ?? undefined,
     owner: project.owner,
+    visibility: project.visibility,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
     tasks: project.tasks.map((task) => ({

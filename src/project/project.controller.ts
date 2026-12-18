@@ -14,6 +14,7 @@ import { ProjectService } from './project.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { ProjectResponseDto } from './dto/project-response.dto';
+import { ListScope } from 'src/common/visibility/visibility';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
@@ -75,6 +76,14 @@ export class ProjectController {
     type: String,
     format: 'date-time',
     description: 'Filter projects updated before this date',
+  })
+  @ApiQuery({
+    name: 'scope',
+    required: false,
+    enum: ListScope,
+    enumName: 'ListScope',
+    description:
+      'all (default): yours, shared with you and everyone public. mine: yours and shared with you only',
   })
   @ApiPaginatedResponse(ProjectResponseDto)
   async getAllProjects(

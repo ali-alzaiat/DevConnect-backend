@@ -17,7 +17,12 @@ import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ProjectResponseDto } from './dto/project-response.dto';
 import { ProjectListingFilter } from 'src/types/project-list-filters';
 import { ItemPermission } from 'src/types/item-permission';
-import { PermissionLevel } from '@prisma/client';
+import { PermissionLevel, Prisma } from '@prisma/client';
+import {
+  ListScope,
+  detailAccessFilter,
+  listAccessFilter,
+} from 'src/common/visibility/visibility';
 
 @Injectable()
 export class ProjectService {
@@ -64,6 +69,7 @@ export class ProjectService {
       data: {
         title: createProjectDto.title,
         description: createProjectDto.description,
+        visibility: createProjectDto.visibility,
         tasks: {
           create:
             createProjectDto.tasks?.map((task) => ({
@@ -97,6 +103,7 @@ export class ProjectService {
       sortBy = 'updatedAt',
       sortOrder = 'desc',
       searchTerm,
+      scope = ListScope.ALL,
     } = filters;
     const cacheKey = await this.getCacheKey(filters, userId);
     const cachedData: PaginatedResponseDto<ProjectResponseDto> | undefined =
@@ -109,12 +116,14 @@ export class ProjectService {
       return cachedData;
     }
 
-    const where = {
-      // Users only see projects they own or that are shared with them;
-      // admins see everything
-      ...((await this.isAdmin(userId))
-        ? {}
-        : { OR: [{ ownerId: userId }, { permissions: { some: { userId } } }] }),
+    const where: Prisma.ProjectWhereInput = {
+      // Projects they own, projects shared with them and, unless the scope
+      // is "mine", everyone's public projects; admins see everything
+      ...listAccessFilter<Prisma.ProjectWhereInput>(
+        [{ ownerId: userId }, { permissions: { some: { userId } } }],
+        scope,
+        await this.isAdmin(userId),
+      ),
       ...(searchTerm
         ? {
             AND: [
@@ -179,13 +188,12 @@ export class ProjectService {
     const project = await this.prisma.project.findFirst({
       where: {
         id,
-        // Users can only view projects they own or that are shared with
-        // them; admins can view anything
-        ...(admin
-          ? {}
-          : {
-              OR: [{ ownerId: userId }, { permissions: { some: { userId } } }],
-            }),
+        // Their own, shared with them, or public/unlisted (anyone with the
+        // link); admins can view anything
+        ...detailAccessFilter<Prisma.ProjectWhereInput>(
+          [{ ownerId: userId }, { permissions: { some: { userId } } }],
+          admin,
+        ),
       },
       include: {
         tasks: true,
@@ -204,6 +212,20 @@ export class ProjectService {
         ? 'OWNER'
         : ((project.permissions[0]?.level as ItemPermission) ?? 'VIEW');
     return { ...mapProjectToDTO(project), permission };
+  }
+
+  /**
+   * Only the owner or an admin may change who can see a project; people
+   * with EDIT access can work on its board but not publish it.
+   */
+  private async assertCanChangeVisibility(
+    ownerId: number | null,
+    userId: number,
+  ) {
+    if (ownerId === userId || (await this.isAdmin(userId))) return;
+    throw new ForbiddenException(
+      'Only the owner can change who can see this project',
+    );
   }
 
   /** Throws unless the user owns the project, has EDIT access, or is an admin */
@@ -239,6 +261,12 @@ export class ProjectService {
     }
 
     await this.assertCanModify(id, userId);
+    if (
+      updateProjectDto.visibility &&
+      updateProjectDto.visibility !== existingProject.visibility
+    ) {
+      await this.assertCanChangeVisibility(existingProject.ownerId, userId);
+    }
 
     const { tasks, ...projectData } = updateProjectDto;
 

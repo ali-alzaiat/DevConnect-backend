@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsOptional, IsString } from 'class-validator';
+import { Visibility } from '@prisma/client';
+import { IsArray, IsEnum, IsOptional, IsString } from 'class-validator';
 
 export default class CreateSnippetDTO {
   @IsString()
@@ -18,4 +19,16 @@ export default class CreateSnippetDTO {
   @ApiProperty({ type: String, required: false })
   @IsOptional()
   description?: string | null;
+
+  @IsEnum(Visibility)
+  @IsOptional()
+  @ApiProperty({
+    enum: Visibility,
+    enumName: 'Visibility',
+    required: false,
+    default: Visibility.PRIVATE,
+    description:
+      'PUBLIC is listed for everyone signed in, UNLISTED opens by link only, PRIVATE is for the owner and people it is shared with',
+  })
+  visibility?: Visibility;
 }

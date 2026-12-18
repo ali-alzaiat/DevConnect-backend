@@ -8,9 +8,11 @@ import {
   Post,
   Patch,
   Query,
+  ParseEnumPipe,
   ParseIntPipe,
 } from '@nestjs/common';
 import { SnippetService } from './snippet.service';
+import { ListScope } from 'src/common/visibility/visibility';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import SnippetResponseDTO from './dto/snippet-response.dto';
 import CreateSnippetDTO from './dto/create-snippet.dto';
@@ -36,18 +38,29 @@ export class SnippetController {
     type: String,
     description: 'Search snippets by name, description, or tag',
   })
+  @ApiQuery({
+    name: 'scope',
+    required: false,
+    enum: ListScope,
+    enumName: 'ListScope',
+    description:
+      'all (default): yours, shared with you and everyone public. mine: yours and shared with you only',
+  })
   @ApiPaginatedResponse(SnippetResponseDTO)
   async getAllSnippets(
     @Query('page') page: number = 1,
     @Query('limit') limit: number = 10,
     @CurrentUser() user: UserEntity,
     @Query('q') q?: string,
+    @Query('scope', new ParseEnumPipe(ListScope, { optional: true }))
+    scope?: ListScope,
   ): Promise<PaginatedResponseDto<SnippetResponseDTO>> {
     return await this.snippetService.getAllSnippets(
       page,
       limit,
       q,
       user.userId,
+      scope,
     );
   }
 

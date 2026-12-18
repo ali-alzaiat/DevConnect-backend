@@ -17,6 +17,11 @@ import { updateArticleDto } from './dto/update-article.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ItemPermission } from 'src/types/item-permission';
+import {
+  ListScope,
+  detailAccessFilter,
+  listAccessFilter,
+} from 'src/common/visibility/visibility';
 
 @Injectable()
 export class ArticleService {
@@ -35,10 +40,11 @@ export class ArticleService {
     page: number,
     limit: number,
     q: string | undefined,
-    userId?: number,
+    userId: number | undefined,
+    scope: ListScope,
   ) {
     const version = await this.getArticleVersion();
-    return `articles_v_${version}_u${userId ?? 0}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    return `articles_v_${version}_u${userId ?? 0}_${scope}_page_${page}_limit_${limit}_q_${q ?? ''}`;
   }
 
   private async incrementArticleVersion() {
@@ -55,8 +61,9 @@ export class ArticleService {
     limit: number = 10,
     q?: string,
     userId?: number,
+    scope: ListScope = ListScope.ALL,
   ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
-    const cacheKey = await this.getCacheKey(page, limit, q, userId);
+    const cacheKey = await this.getCacheKey(page, limit, q, userId, scope);
     const cachedData: PaginatedResponseDto<ArticleResponseDto> | undefined =
       await this.cacheManager.get(cacheKey);
 
@@ -68,13 +75,13 @@ export class ArticleService {
     }
 
     const where: Prisma.ArticleWhereInput = {
-      // Users only see articles they wrote or that are shared with them;
-      // admins see everything
-      ...(userId && (await this.isAdmin(userId))
-        ? {}
-        : {
-            OR: [{ authorId: userId }, { permissions: { some: { userId } } }],
-          }),
+      // Articles they wrote, articles shared with them and, unless the scope
+      // is "mine", everyone's public articles; admins see everything
+      ...listAccessFilter<Prisma.ArticleWhereInput>(
+        [{ authorId: userId }, { permissions: { some: { userId } } }],
+        scope,
+        await this.isAdmin(userId),
+      ),
       ...(q
         ? {
             AND: [
@@ -134,6 +141,20 @@ export class ArticleService {
     return user?.role === 'ADMIN';
   }
 
+  /**
+   * Only the author or an admin may change who can see an article; people
+   * with EDIT access can change its content but not publish it.
+   */
+  private async assertCanChangeVisibility(
+    authorId: number | null,
+    userId: number,
+  ) {
+    if (authorId === userId || (await this.isAdmin(userId))) return;
+    throw new ForbiddenException(
+      'Only the author can change who can see this article',
+    );
+  }
+
   /** Throws unless the user wrote the article, has EDIT access, or is an admin */
   private async assertCanModify(id: number, userId: number) {
     if (await this.isAdmin(userId)) return;
@@ -162,13 +183,12 @@ export class ArticleService {
     const article = await this.prisma.article.findFirst({
       where: {
         id,
-        // Users can only view articles they wrote or that are shared with
-        // them; admins can view anything
-        ...(admin
-          ? {}
-          : {
-              OR: [{ authorId: userId }, { permissions: { some: { userId } } }],
-            }),
+        // Their own, shared with them, or public/unlisted (anyone with the
+        // link); admins can view anything
+        ...detailAccessFilter<Prisma.ArticleWhereInput>(
+          [{ authorId: userId }, { permissions: { some: { userId } } }],
+          admin,
+        ),
       },
       include: {
         author: {
@@ -204,6 +224,7 @@ export class ArticleService {
         title: article.title,
         description: article.description,
         content: article.content,
+        visibility: article.visibility,
         author: { connect: { id: user.userId } },
       },
       include: {
@@ -236,6 +257,12 @@ export class ArticleService {
     }
 
     await this.assertCanModify(articleId, userId);
+    if (
+      updateArticleDto.visibility &&
+      updateArticleDto.visibility !== article.visibility
+    ) {
+      await this.assertCanChangeVisibility(article.authorId, userId);
+    }
 
     const updatedArticle = await this.prisma.article.update({
       where: { id: articleId },

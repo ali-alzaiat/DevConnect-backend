@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsDate,
+  IsEnum,
   IsIn,
   IsNumber,
   IsOptional,
@@ -9,6 +10,7 @@ import {
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { ListScope } from 'src/common/visibility/visibility';
 
 export class ProjectListingFilter {
   @ApiPropertyOptional({ default: 1 })
@@ -52,4 +54,15 @@ export class ProjectListingFilter {
   @Type(() => Date)
   @IsDate()
   updatedAtTo?: Date;
+
+  @ApiPropertyOptional({
+    enum: ListScope,
+    enumName: 'ListScope',
+    default: ListScope.ALL,
+    description:
+      'all: yours, shared with you and everyone public. mine: yours and shared with you only',
+  })
+  @IsOptional()
+  @IsEnum(ListScope)
+  scope?: ListScope;
 }
