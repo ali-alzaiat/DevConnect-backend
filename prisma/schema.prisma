@@ -39,6 +39,9 @@ model User {
   tasks       Task[]
 
   passwordResetTokens PasswordResetToken[]
+
+  // Full-text search on people's names (see FullTextSearchService)
+  @@fulltext([name])
 }
 
 // Single-use password reset tokens. Only a SHA-256 hash of the token is stored,
@@ -79,6 +82,11 @@ model Article {
 
   // Permissions
   permissions ArticlePermission[]
+
+  // Full-text search: the combined index finds matches, the title index lets
+  // title hits rank higher (see FullTextSearchService)
+  @@fulltext([title, description, content])
+  @@fulltext([title])
 }
 
 model Project {
@@ -95,6 +103,10 @@ model Project {
 
   // Permissions
   permissions ProjectPermission[]
+
+  // Full-text search, as on Article
+  @@fulltext([title, description])
+  @@fulltext([title])
 }
 
 model Task {
@@ -143,6 +155,10 @@ model Snippet {
 
   // Permissions
   permissions SnippetPermission[]
+
+  // Full-text search, as on Article
+  @@fulltext([name, description, code])
+  @@fulltext([name])
 }
 
 model Tag {

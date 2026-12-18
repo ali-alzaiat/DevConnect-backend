@@ -3,6 +3,7 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ArticleModule } from './article/article.module';
 import { PrismaModule } from './common/prisma/prisma.module';
+import { FullTextModule } from './common/full-text/full-text.module';
 import { LoggerModule } from './common/logger/logger.module';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { WinstonLoggingInterceptor } from './common/interceptors/logging.interceptor';
@@ -27,6 +28,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
     }),
     ArticleModule,
     PrismaModule,
+    FullTextModule,
     LoggerModule,
     CacheModule.registerAsync({
       isGlobal: true,

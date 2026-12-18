@@ -3,6 +3,7 @@ import { SnippetService } from './snippet.service';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { NotFoundException, ForbiddenException } from '@nestjs/common';
+import { mockFullTextSearch } from 'src/common/full-text/testing/full-text-search.mock';
 
 describe('SnippetService', () => {
   let service: SnippetService;
@@ -29,6 +30,7 @@ describe('SnippetService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         SnippetService,
+        mockFullTextSearch().provider,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: CACHE_MANAGER, useValue: mockCacheManager },
       ],

@@ -17,6 +17,10 @@ import { updateArticleDto } from './dto/update-article.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ItemPermission } from 'src/types/item-permission';
+import {
+  FullTextSearchService,
+  sortByRank,
+} from 'src/common/full-text/full-text-search.service';
 
 @Injectable()
 export class ArticleService {
@@ -24,6 +28,7 @@ export class ArticleService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private fullText: FullTextSearchService,
   ) {}
 
   private async getArticleVersion(): Promise<number> {
@@ -67,32 +72,41 @@ export class ArticleService {
       return cachedData;
     }
 
-    const where: Prisma.ArticleWhereInput = {
-      // Users only see articles they wrote or that are shared with them;
-      // admins see everything
-      ...(userId && (await this.isAdmin(userId))
-        ? {}
-        : {
-            OR: [{ authorId: userId }, { permissions: { some: { userId } } }],
-          }),
-      ...(q
-        ? {
-            AND: [
-              {
+    // Searches with an indexable word are ranked by the FULLTEXT index; the
+    // page of ids it returns already applies the visibility rule below
+    const ranked = await this.fullText.rankArticles(q, { page, limit, userId });
+
+    const where: Prisma.ArticleWhereInput = ranked
+      ? { id: { in: ranked.ids } }
+      : {
+          // Users only see articles they wrote or that are shared with them;
+          // admins see everything
+          ...(userId && (await this.isAdmin(userId))
+            ? {}
+            : {
                 OR: [
-                  { title: { contains: q } },
-                  { description: { contains: q } },
-                  { content: { contains: q } },
+                  { authorId: userId },
+                  { permissions: { some: { userId } } },
                 ],
-              },
-            ],
-          }
-        : {}),
-    };
+              }),
+          ...(q
+            ? {
+                AND: [
+                  {
+                    OR: [
+                      { title: { contains: q } },
+                      { description: { contains: q } },
+                      { content: { contains: q } },
+                    ],
+                  },
+                ],
+              }
+            : {}),
+        };
 
     const [articles, total] = await Promise.all([
       this.prisma.article.findMany({
-        skip: (page - 1) * limit,
+        skip: ranked ? 0 : (page - 1) * limit,
         take: limit,
         orderBy: { createdAt: Prisma.SortOrder.desc },
         where,
@@ -102,11 +116,12 @@ export class ArticleService {
           },
         },
       }),
-      this.prisma.article.count({ where }),
+      ranked ? ranked.total : this.prisma.article.count({ where }),
     ]);
 
     const data = articles.map(mapArticleToDTO);
     const totalPages = Math.ceil(total / limit);
+    if (ranked) sortByRank(data, ranked.ids);
 
     const res: PaginatedResponseDto<ArticleResponseDto> = {
       data,

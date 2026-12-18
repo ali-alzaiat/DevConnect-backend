@@ -34,7 +34,8 @@ export class ArticleController {
     name: 'q',
     required: false,
     type: String,
-    description: 'Search articles by title or description',
+    description:
+      'Search articles by title, description or content, best match first',
   })
   @ApiPaginatedResponse(ArticleResponseDto)
   async getAllArticles(
