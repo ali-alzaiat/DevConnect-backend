@@ -33,7 +33,7 @@ describe('ChatController', () => {
 
   beforeEach(async () => {
     chatService = {
-      getChats: jest.fn().mockResolvedValue([chat]),
+      getChats: jest.fn().mockResolvedValue({ data: [chat], nextCursor: null }),
       getChat: jest.fn().mockResolvedValue(chat),
       createChat: jest.fn(),
       getMessages: jest
@@ -78,8 +78,23 @@ describe('ChatController', () => {
 
   it('GET /chat lists chats for the current user', async () => {
     const res = await request(app.getHttpServer()).get('/chat').expect(200);
-    expect(res.body).toHaveLength(1);
-    expect(chatService.getChats).toHaveBeenCalledWith(1);
+    expect((res.body as { data: unknown[] }).data).toHaveLength(1);
+    expect(chatService.getChats).toHaveBeenCalledWith(1, {});
+  });
+
+  it('GET /chat passes the cursor, limit and trimmed search', async () => {
+    await request(app.getHttpServer())
+      .get('/chat?cursor=abc&limit=10&q=%20sara%20')
+      .expect(200);
+    expect(chatService.getChats).toHaveBeenCalledWith(1, {
+      cursor: 'abc',
+      limit: 10,
+      q: 'sara',
+    });
+  });
+
+  it('GET /chat rejects a limit over 100', async () => {
+    await request(app.getHttpServer()).get('/chat?limit=500').expect(400);
   });
 
   it('GET /chat/:id returns a chat', async () => {
@@ -154,6 +169,14 @@ describe('ChatController', () => {
 
   it('POST /chat/:id/read returns 204', async () => {
     await request(app.getHttpServer()).post('/chat/4/read').expect(204);
-    expect(chatService.markRead).toHaveBeenCalledWith(4, 1);
+    expect(chatService.markRead).toHaveBeenCalledWith(4, 1, undefined);
+  });
+
+  it('POST /chat/:id/read can stop at a message', async () => {
+    await request(app.getHttpServer())
+      .post('/chat/4/read')
+      .send({ lastMessageId: 12 })
+      .expect(204);
+    expect(chatService.markRead).toHaveBeenCalledWith(4, 1, 12);
   });
 });

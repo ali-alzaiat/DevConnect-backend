@@ -171,6 +171,8 @@ model Message {
   author User? @relation(fields: [authorId], references: [id], onDelete: SetNull)
   chat   Chat  @relation(fields: [chatId], references: [id], onDelete: Cascade)
 
+  // (chatId, id) serves message paging; (chatId, createdAt) serves unread counts
+  @@index([chatId, id])
   @@index([chatId, createdAt])
 }
 

@@ -49,6 +49,7 @@ describe('ChatService', () => {
     message: Record<string, jest.Mock>;
     user: Record<string, jest.Mock>;
     $transaction: jest.Mock;
+    $queryRaw: jest.Mock;
   };
 
   beforeEach(async () => {
@@ -66,11 +67,13 @@ describe('ChatService', () => {
       },
       message: {
         findMany: jest.fn(),
+        findFirst: jest.fn(),
         create: jest.fn(),
         count: jest.fn().mockResolvedValue(0),
       },
       user: { count: jest.fn() },
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
+      $queryRaw: jest.fn().mockResolvedValue([]),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -88,25 +91,22 @@ describe('ChatService', () => {
   describe('getChats', () => {
     it('names direct chats after the other member and reports unread and online', async () => {
       prisma.chat.findMany.mockResolvedValue([makeChat()]);
-      prisma.message.count.mockResolvedValue(3);
+      // MySQL COUNT(*) comes back as a bigint
+      prisma.$queryRaw.mockResolvedValue([{ chatId: 1, unread: BigInt(3) }]);
       presence.connect(2);
 
-      const [chat] = await service.getChats(1);
+      const page = await service.getChats(1);
 
       expect(prisma.chat.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { members: { some: { userId: 1 } } },
-          orderBy: { updatedAt: 'desc' },
+          where: { AND: [{ members: { some: { userId: 1 } } }] },
+          orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+          take: 31,
         }),
       );
-      expect(prisma.message.count).toHaveBeenCalledWith({
-        where: {
-          chatId: 1,
-          createdAt: { gt: now },
-          NOT: { authorId: 1 },
-        },
-      });
-      expect(chat).toMatchObject({
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(page.nextCursor).toBeNull();
+      expect(page.data[0]).toMatchObject({
         id: 1,
         name: 'Sara',
         isGroup: false,
@@ -116,17 +116,101 @@ describe('ChatService', () => {
       });
     });
 
+    it('counts unread for the whole page in one query', async () => {
+      prisma.chat.findMany.mockResolvedValue([
+        makeChat({ id: 1 }),
+        makeChat({ id: 2 }),
+        makeChat({ id: 3 }),
+      ]);
+      prisma.$queryRaw.mockResolvedValue([
+        { chatId: 1, unread: BigInt(2) },
+        { chatId: 3, unread: BigInt(7) },
+      ]);
+
+      const page = await service.getChats(1);
+
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(page.data.map((c) => c.unreadCount)).toEqual([2, 0, 7]);
+    });
+
     it('uses the group name and handles chats without messages', async () => {
       prisma.chat.findMany.mockResolvedValue([
         makeChat({ name: 'Dev Team', messages: [] }),
       ]);
 
-      const [chat] = await service.getChats(1);
+      const { data } = await service.getChats(1);
 
-      expect(chat.name).toBe('Dev Team');
-      expect(chat.isGroup).toBe(true);
-      expect(chat.lastMessage).toBeNull();
-      expect(chat.members[0].online).toBe(false);
+      expect(data[0].name).toBe('Dev Team');
+      expect(data[0].isGroup).toBe(true);
+      expect(data[0].lastMessage).toBeNull();
+      expect(data[0].members[0].online).toBe(false);
+    });
+
+    it('returns a cursor that continues after the last chat', async () => {
+      const older = new Date('2026-12-17T10:00:00Z');
+      prisma.chat.findMany.mockResolvedValueOnce([
+        makeChat({ id: 9 }),
+        makeChat({ id: 4, updatedAt: older }),
+        makeChat({ id: 2, updatedAt: older }),
+      ]);
+
+      const first = await service.getChats(1, { limit: 2 });
+      expect(first.data.map((c) => c.id)).toEqual([9, 4]);
+      expect(first.nextCursor).toEqual(expect.any(String));
+
+      prisma.chat.findMany.mockResolvedValueOnce([]);
+      await service.getChats(1, { limit: 2, cursor: first.nextCursor! });
+      expect(prisma.chat.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: {
+            AND: [
+              { members: { some: { userId: 1 } } },
+              {
+                OR: [
+                  { updatedAt: { lt: older } },
+                  { updatedAt: older, id: { lt: 4 } },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    it('rejects a cursor it did not produce', async () => {
+      await expect(service.getChats(1, { cursor: 'nonsense' })).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('searches group names and other members', async () => {
+      prisma.chat.findMany.mockResolvedValue([]);
+
+      await service.getChats(1, { q: 'sara' });
+
+      expect(prisma.chat.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            AND: [
+              { members: { some: { userId: 1 } } },
+              {
+                OR: [
+                  { name: { contains: 'sara' } },
+                  {
+                    members: {
+                      some: {
+                        userId: { not: 1 },
+                        user: { name: { contains: 'sara' } },
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
     });
   });
 
@@ -278,8 +362,10 @@ describe('ChatService', () => {
   });
 
   describe('markRead', () => {
-    it("updates the member's lastReadAt", async () => {
-      prisma.chatMember.findUnique.mockResolvedValue({ userId: 1 });
+    const earlier = new Date('2026-12-18T09:00:00Z');
+
+    it('marks everything read when no message is given', async () => {
+      prisma.chatMember.findUnique.mockResolvedValue({ lastReadAt: earlier });
 
       await service.markRead(1, 1);
 
@@ -287,6 +373,40 @@ describe('ChatService', () => {
         where: { chatId_userId: { chatId: 1, userId: 1 } },
         data: { lastReadAt: expect.any(Date) as Date },
       });
+    });
+
+    it('marks read only up to the given message', async () => {
+      prisma.chatMember.findUnique.mockResolvedValue({ lastReadAt: earlier });
+      prisma.message.findFirst.mockResolvedValue({ createdAt: now });
+
+      await service.markRead(1, 1, 5);
+
+      expect(prisma.message.findFirst).toHaveBeenCalledWith({
+        where: { id: 5, chatId: 1 },
+        select: { createdAt: true },
+      });
+      expect(prisma.chatMember.update).toHaveBeenCalledWith({
+        where: { chatId_userId: { chatId: 1, userId: 1 } },
+        data: { lastReadAt: now },
+      });
+    });
+
+    it('never moves the read point backwards', async () => {
+      prisma.chatMember.findUnique.mockResolvedValue({ lastReadAt: now });
+      prisma.message.findFirst.mockResolvedValue({ createdAt: earlier });
+
+      await service.markRead(1, 1, 2);
+
+      expect(prisma.chatMember.update).not.toHaveBeenCalled();
+    });
+
+    it('throws NotFound for a message from another chat', async () => {
+      prisma.chatMember.findUnique.mockResolvedValue({ lastReadAt: earlier });
+      prisma.message.findFirst.mockResolvedValue(null);
+
+      await expect(service.markRead(1, 1, 99)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 

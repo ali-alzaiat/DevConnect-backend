@@ -39,3 +39,18 @@ export class ChatResponseDto {
   @ApiProperty({ description: 'Time of the latest activity in the chat' })
   updatedAt: Date;
 }
+
+export class ChatPageDto {
+  @ApiProperty({
+    type: [ChatResponseDto],
+    description: 'Chats ordered by latest activity, newest first',
+  })
+  data: ChatResponseDto[];
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Pass as cursor to load the next page; null when none remain',
+  })
+  nextCursor: string | null;
+}

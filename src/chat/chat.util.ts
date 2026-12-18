@@ -68,3 +68,27 @@ export function mapChatToDTO(
     updatedAt: chat.updatedAt,
   };
 }
+
+export interface ChatCursor {
+  updatedAt: Date;
+  id: number;
+}
+
+/** Opaque cursor for the chat list, which is ordered by (updatedAt, id) descending. */
+export function encodeChatCursor(cursor: ChatCursor): string {
+  return Buffer.from(
+    `${cursor.updatedAt.toISOString()}|${cursor.id}`,
+    'utf8',
+  ).toString('base64url');
+}
+
+/** Returns null when the cursor is not one this API produced. */
+export function decodeChatCursor(raw: string): ChatCursor | null {
+  const [iso, id] = Buffer.from(raw, 'base64url').toString('utf8').split('|');
+  const updatedAt = new Date(iso);
+  const chatId = Number(id);
+  if (Number.isNaN(updatedAt.getTime()) || !Number.isInteger(chatId)) {
+    return null;
+  }
+  return { updatedAt, id: chatId };
+}

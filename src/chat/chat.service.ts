@@ -6,17 +6,21 @@ import {
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { ChatPresenceService } from './chat-presence.service';
 import { CreateChatDto } from './dto/create-chat.dto';
-import { ChatResponseDto } from './dto/chat-response.dto';
+import { ChatPageDto, ChatResponseDto } from './dto/chat-response.dto';
+import { Prisma } from '@prisma/client';
 import { MessagePageDto, MessageResponseDto } from './dto/message-response.dto';
 import {
   ChatWithRelations,
   chatInclude,
+  decodeChatCursor,
+  encodeChatCursor,
   mapChatToDTO,
   mapMessageToDTO,
   messageInclude,
 } from './chat.util';
 
 const DEFAULT_MESSAGE_LIMIT = 30;
+const DEFAULT_CHAT_LIMIT = 30;
 
 @Injectable()
 export class ChatService {
@@ -25,14 +29,72 @@ export class ChatService {
     private presence: ChatPresenceService,
   ) {}
 
-  async getChats(userId: number): Promise<ChatResponseDto[]> {
+  /**
+   * Returns one page of the user's chats, most recently active first.
+   * `q` matches the group name or any other member's name.
+   */
+  async getChats(
+    userId: number,
+    options: { cursor?: string; limit?: number; q?: string } = {},
+  ): Promise<ChatPageDto> {
+    const limit = options.limit ?? DEFAULT_CHAT_LIMIT;
+    const cursor = options.cursor ? decodeChatCursor(options.cursor) : null;
+    if (options.cursor && !cursor) {
+      throw new BadRequestException('Invalid cursor');
+    }
+
+    const and: Prisma.ChatWhereInput[] = [{ members: { some: { userId } } }];
+    if (options.q) {
+      and.push({
+        OR: [
+          { name: { contains: options.q } },
+          {
+            members: {
+              some: {
+                userId: { not: userId },
+                user: { name: { contains: options.q } },
+              },
+            },
+          },
+        ],
+      });
+    }
+    if (cursor) {
+      // Keyset paging: everything strictly after the cursor in (updatedAt, id) order
+      and.push({
+        OR: [
+          { updatedAt: { lt: cursor.updatedAt } },
+          { updatedAt: cursor.updatedAt, id: { lt: cursor.id } },
+        ],
+      });
+    }
+
     const chats = await this.prisma.chat.findMany({
-      where: { members: { some: { userId } } },
+      where: { AND: and },
       include: chatInclude,
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
     });
 
-    return Promise.all(chats.map((chat) => this.toDTO(chat, userId)));
+    const hasMore = chats.length > limit;
+    const page = chats.slice(0, limit);
+    const unread = await this.countUnread(
+      page.map((chat) => chat.id),
+      userId,
+    );
+    const last = page.at(-1);
+
+    return {
+      data: page.map((chat) =>
+        mapChatToDTO(chat, userId, unread.get(chat.id) ?? 0, (id) =>
+          this.presence.isOnline(id),
+        ),
+      ),
+      nextCursor:
+        hasMore && last
+          ? encodeChatCursor({ updatedAt: last.updatedAt, id: last.id })
+          : null,
+    };
   }
 
   async getChat(chatId: number, userId: number): Promise<ChatResponseDto> {
@@ -153,11 +215,32 @@ export class ChatService {
     return mapMessageToDTO(message);
   }
 
-  async markRead(chatId: number, userId: number): Promise<void> {
-    await this.assertMember(chatId, userId);
+  /**
+   * Marks a chat read. With `lastMessageId`, only up to that message, so a
+   * message that arrives while the request is in flight stays unread.
+   * The read point never moves backwards.
+   */
+  async markRead(
+    chatId: number,
+    userId: number,
+    lastMessageId?: number,
+  ): Promise<void> {
+    const member = await this.assertMember(chatId, userId);
+
+    let readUpTo = new Date();
+    if (lastMessageId) {
+      const message = await this.prisma.message.findFirst({
+        where: { id: lastMessageId, chatId },
+        select: { createdAt: true },
+      });
+      if (!message) throw new NotFoundException('Message not found');
+      readUpTo = message.createdAt;
+    }
+    if (readUpTo <= member.lastReadAt) return;
+
     await this.prisma.chatMember.update({
       where: { chatId_userId: { chatId, userId } },
-      data: { lastReadAt: new Date() },
+      data: { lastReadAt: readUpTo },
     });
   }
 
@@ -182,29 +265,49 @@ export class ChatService {
     return members.map((m) => m.userId);
   }
 
-  private async assertMember(chatId: number, userId: number): Promise<void> {
+  private async assertMember(
+    chatId: number,
+    userId: number,
+  ): Promise<{ lastReadAt: Date }> {
     const member = await this.prisma.chatMember.findUnique({
       where: { chatId_userId: { chatId, userId } },
-      select: { userId: true },
+      select: { lastReadAt: true },
     });
     // Same response for "missing" and "not yours" so chat IDs can't be probed
     if (!member) throw new NotFoundException('Chat not found');
+    return member;
+  }
+
+  /**
+   * Unread counts for several chats in one query. Prisma's groupBy can't
+   * compare each message with its own member's lastReadAt, so this is raw SQL.
+   * Messages from deleted accounts (authorId NULL) count as unread too.
+   */
+  private async countUnread(
+    chatIds: number[],
+    userId: number,
+  ): Promise<Map<number, number>> {
+    if (chatIds.length === 0) return new Map();
+    const rows = await this.prisma.$queryRaw<
+      { chatId: number; unread: bigint | number }[]
+    >`
+      SELECT m.chatId AS chatId, COUNT(*) AS unread
+      FROM Message m
+      JOIN ChatMember cm ON cm.chatId = m.chatId AND cm.userId = ${userId}
+      WHERE m.chatId IN (${Prisma.join(chatIds)})
+        AND m.createdAt > cm.lastReadAt
+        AND (m.authorId IS NULL OR m.authorId <> ${userId})
+      GROUP BY m.chatId
+    `;
+    return new Map(rows.map((row) => [Number(row.chatId), Number(row.unread)]));
   }
 
   private async toDTO(
     chat: ChatWithRelations,
     userId: number,
   ): Promise<ChatResponseDto> {
-    const me = chat.members.find((m) => m.userId === userId);
-    const unreadCount = await this.prisma.message.count({
-      where: {
-        chatId: chat.id,
-        createdAt: { gt: me?.lastReadAt ?? new Date(0) },
-        NOT: { authorId: userId },
-      },
-    });
-
-    return mapChatToDTO(chat, userId, unreadCount, (id) =>
+    const unread = await this.countUnread([chat.id], userId);
+    return mapChatToDTO(chat, userId, unread.get(chat.id) ?? 0, (id) =>
       this.presence.isOnline(id),
     );
   }

@@ -15,7 +15,9 @@ import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { ChatGateway } from './chat.gateway';
 import { ChatService } from './chat.service';
-import { ChatResponseDto } from './dto/chat-response.dto';
+import { ChatPageDto, ChatResponseDto } from './dto/chat-response.dto';
+import { GetChatsQueryDto } from './dto/get-chats-query.dto';
+import { MarkReadDto } from './dto/mark-read.dto';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { GetMessagesQueryDto } from './dto/get-messages-query.dto';
 import { MessagePageDto, MessageResponseDto } from './dto/message-response.dto';
@@ -31,10 +33,17 @@ export class ChatController {
 
   @Get()
   @HttpCode(200)
-  @ApiOperation({ summary: "Get the current user's chats, most recent first" })
-  @ApiResponse({ status: 200, type: [ChatResponseDto] })
-  getChats(@CurrentUser() user: UserEntity): Promise<ChatResponseDto[]> {
-    return this.chatService.getChats(user.userId);
+  @ApiOperation({
+    summary:
+      "Get the current user's chats, most recent first, a page at a time",
+  })
+  @ApiResponse({ status: 200, type: ChatPageDto })
+  @ApiResponse({ status: 400, description: 'Invalid cursor' })
+  getChats(
+    @Query() query: GetChatsQueryDto,
+    @CurrentUser() user: UserEntity,
+  ): Promise<ChatPageDto> {
+    return this.chatService.getChats(user.userId, query);
   }
 
   @Post()
@@ -120,13 +129,16 @@ export class ChatController {
 
   @Post(':id/read')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Mark all messages in a chat as read' })
+  @ApiOperation({
+    summary: 'Mark a chat as read, up to a message or entirely',
+  })
   @ApiResponse({ status: 204, description: 'Marked as read' })
-  @ApiResponse({ status: 404, description: 'Chat not found' })
+  @ApiResponse({ status: 404, description: 'Chat or message not found' })
   markRead(
     @Param('id', ParseIntPipe) id: number,
+    @Body() body: MarkReadDto,
     @CurrentUser() user: UserEntity,
   ): Promise<void> {
-    return this.chatService.markRead(id, user.userId);
+    return this.chatService.markRead(id, user.userId, body?.lastMessageId);
   }
 }
