@@ -8,11 +8,13 @@ import {
   Post,
   Patch,
   Query,
+  ParseEnumPipe,
   ParseIntPipe,
 } from '@nestjs/common';
 import { ArticleService } from './article.service';
 import { createArticleDto } from './dto/create-article.dto';
 import ArticleResponseDto from './dto/article-response.dto';
+import { ListScope } from 'src/common/visibility/visibility';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { updateArticleDto } from './dto/update-article.dto';
 import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
@@ -36,18 +38,29 @@ export class ArticleController {
     type: String,
     description: 'Search articles by title or description',
   })
+  @ApiQuery({
+    name: 'scope',
+    required: false,
+    enum: ListScope,
+    enumName: 'ListScope',
+    description:
+      'all (default): yours, shared with you and everyone public. mine: yours and shared with you only',
+  })
   @ApiPaginatedResponse(ArticleResponseDto)
   async getAllArticles(
     @Query('page') page: number = 1,
     @Query('limit') limit: number = 10,
     @CurrentUser() user: UserEntity,
     @Query('q') q?: string,
+    @Query('scope', new ParseEnumPipe(ListScope, { optional: true }))
+    scope?: ListScope,
   ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
     return await this.articleService.getAllArticles(
       page,
       limit,
       q,
       user.userId,
+      scope,
     );
   }
 

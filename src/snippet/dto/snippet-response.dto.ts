@@ -1,6 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Visibility } from '@prisma/client';
 import {
   IsArray,
+  IsEnum,
   IsIn,
   IsDate,
   IsNumber,
@@ -37,6 +39,10 @@ export default class SnippetResponseDTO {
   @IsDate()
   @ApiProperty()
   updatedAt: Date;
+
+  @IsEnum(Visibility)
+  @ApiProperty({ enum: Visibility, enumName: 'Visibility' })
+  visibility: Visibility;
 
   @IsIn(['ADMIN', 'OWNER', 'EDIT', 'SHARE', 'VIEW'])
   @ApiProperty({

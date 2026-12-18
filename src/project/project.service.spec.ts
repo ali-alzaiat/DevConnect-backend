@@ -3,6 +3,11 @@ import { ProjectService } from './project.service';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Visibility } from '@prisma/client';
+
+/** The `where` of the first call to a mocked Prisma finder */
+const whereOf = (mock: jest.Mock): { OR?: unknown[] } =>
+  (mock.mock.calls[0] as [{ where: { OR?: unknown[] } }])[0].where;
 
 describe('ProjectService', () => {
   let service: ProjectService;
@@ -70,6 +75,34 @@ describe('ProjectService', () => {
       await expect(service.deleteProject(1, 1)).rejects.toThrow(
         ForbiddenException,
       );
+    });
+  });
+
+  describe('visibility', () => {
+    it('stops an editor who is not the owner from changing visibility', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.project.findUnique.mockResolvedValue({
+        id: 1,
+        ownerId: 2,
+        visibility: Visibility.PRIVATE,
+      });
+      mockPrisma.project.findFirst.mockResolvedValue({ id: 1 }); // has EDIT
+      await expect(
+        service.update(1, { visibility: Visibility.UNLISTED }, 1),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('opens public and unlisted projects by link', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.project.findFirst.mockResolvedValue(null);
+      await expect(service.getProjectById(1, 1)).rejects.toThrow(
+        NotFoundException,
+      );
+      const where = whereOf(mockPrisma.project.findFirst);
+      expect(where.OR).toContainEqual({
+        visibility: { in: [Visibility.PUBLIC, Visibility.UNLISTED] },
+      });
     });
   });
 });

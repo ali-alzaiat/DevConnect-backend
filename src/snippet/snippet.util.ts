@@ -15,6 +15,7 @@ export function mapSnippetToDTO(
     description: snippet.description ?? undefined,
     code: snippet.code,
     tags: snippet.tags.map((tag) => tag.name),
+    visibility: snippet.visibility,
     createdAt: snippet.createdAt,
     updatedAt: snippet.updatedAt,
   };

@@ -79,6 +79,12 @@ model Article {
 
   // Permissions
   permissions ArticlePermission[]
+
+  // Who can find and open it; permission rows still grant access to private items
+  visibility Visibility @default(PRIVATE)
+
+  // Serves list queries that pull in everyone's public items
+  @@index([visibility, createdAt])
 }
 
 model Project {
@@ -95,6 +101,12 @@ model Project {
 
   // Permissions
   permissions ProjectPermission[]
+
+  // Who can find and open it; permission rows still grant access to private items
+  visibility Visibility @default(PRIVATE)
+
+  // Serves list queries that pull in everyone's public items
+  @@index([visibility, updatedAt])
 }
 
 model Task {
@@ -143,6 +155,12 @@ model Snippet {
 
   // Permissions
   permissions SnippetPermission[]
+
+  // Who can find and open it; permission rows still grant access to private items
+  visibility Visibility @default(PRIVATE)
+
+  // Serves list queries that pull in everyone's public items
+  @@index([visibility, createdAt])
 }
 
 model Tag {
@@ -194,6 +212,14 @@ model Message {
   // (chatId, id) serves message paging; (chatId, createdAt) serves unread counts
   @@index([chatId, id])
   @@index([chatId, createdAt])
+}
+
+/// PUBLIC: listed for every signed-in user. UNLISTED: opens for anyone with
+/// the link but stays out of lists. PRIVATE: owner and people it is shared with.
+enum Visibility {
+  PUBLIC
+  UNLISTED
+  PRIVATE
 }
 
 enum PermissionLevel {

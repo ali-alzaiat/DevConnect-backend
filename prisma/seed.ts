@@ -1,6 +1,6 @@
 // prisma/seed.ts
 import { faker } from '@faker-js/faker';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, Visibility } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
@@ -45,6 +45,9 @@ async function main() {
   );
   console.log(`✅ Created ${users.length} users`);
 
+  // A mix of visibilities, so lists show other people's public work
+  const visibilities = Object.values(Visibility);
+
   // 3️⃣ Create Articles
   const articles = await Promise.all(
     Array.from({ length: 30 }).map(() => {
@@ -54,6 +57,7 @@ async function main() {
           title: faker.lorem.sentence(),
           description: faker.lorem.paragraph(),
           content: faker.lorem.paragraphs({ min: 2, max: 5 }),
+          visibility: faker.helpers.arrayElement(visibilities),
           author: { connect: { id: author.id } },
         },
       });
@@ -69,6 +73,7 @@ async function main() {
         data: {
           title: faker.commerce.productName(),
           description: faker.commerce.productDescription(),
+          visibility: faker.helpers.arrayElement(visibilities),
           owner: { connect: { id: owner.id } },
         },
       });
@@ -93,6 +98,7 @@ async function main() {
             'def greet(): print("Hello")',
             'function add(a,b){return a+b}',
           ]),
+          visibility: faker.helpers.arrayElement(visibilities),
           creator: { connect: { id: creator.id } },
           tags: {
             connect: randomTags.map((tag) => ({ id: tag.id })),

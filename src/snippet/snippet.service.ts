@@ -17,6 +17,11 @@ import { UpdateSnippetDto } from './dto/update-snippet.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ItemPermission } from 'src/types/item-permission';
+import {
+  ListScope,
+  detailAccessFilter,
+  listAccessFilter,
+} from 'src/common/visibility/visibility';
 
 @Injectable()
 export class SnippetService {
@@ -45,9 +50,10 @@ export class SnippetService {
     limit: number,
     q: string | undefined,
     userId: number,
+    scope: ListScope,
   ) {
     const version = await this.getSnippetCacheVersion();
-    return `snippets_version_${version}_u${userId}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    return `snippets_version_${version}_u${userId}_${scope}_page_${page}_limit_${limit}_q_${q ?? ''}`;
   }
 
   async getAllSnippets(
@@ -55,8 +61,9 @@ export class SnippetService {
     limit: number = 10,
     q?: string,
     userId?: number,
+    scope: ListScope = ListScope.ALL,
   ): Promise<PaginatedResponseDto<SnippetResponseDTO>> {
-    const cacheKey = await this.getCacheKey(page, limit, q, userId ?? 0);
+    const cacheKey = await this.getCacheKey(page, limit, q, userId ?? 0, scope);
     const cachedData: PaginatedResponseDto<SnippetResponseDTO> | undefined =
       await this.cacheManager.get(cacheKey);
 
@@ -68,13 +75,13 @@ export class SnippetService {
     }
 
     const where: Prisma.SnippetWhereInput = {
-      // Users only see snippets they created or that are shared with them;
-      // admins see everything
-      ...(userId && (await this.isAdmin(userId))
-        ? {}
-        : {
-            OR: [{ creatorId: userId }, { permissions: { some: { userId } } }],
-          }),
+      // Snippets they created, snippets shared with them and, unless the
+      // scope is "mine", everyone's public snippets; admins see everything
+      ...listAccessFilter<Prisma.SnippetWhereInput>(
+        [{ creatorId: userId }, { permissions: { some: { userId } } }],
+        scope,
+        await this.isAdmin(userId),
+      ),
       ...(q
         ? {
             AND: [
@@ -135,6 +142,20 @@ export class SnippetService {
     return user?.role === 'ADMIN';
   }
 
+  /**
+   * Only the creator or an admin may change who can see a snippet; people
+   * with EDIT access can change its code but not publish it.
+   */
+  private async assertCanChangeVisibility(
+    creatorId: number | null,
+    userId: number,
+  ) {
+    if (creatorId === userId || (await this.isAdmin(userId))) return;
+    throw new ForbiddenException(
+      'Only the creator can change who can see this snippet',
+    );
+  }
+
   /** Throws unless the user created the snippet, has EDIT access, or is an admin */
   private async assertCanModify(id: number, userId: number) {
     if (await this.isAdmin(userId)) return;
@@ -163,16 +184,12 @@ export class SnippetService {
     const snippet = await this.prisma.snippet.findFirst({
       where: {
         id,
-        // Users can only view snippets they created or that are shared with
-        // them; admins can view anything
-        ...(admin
-          ? {}
-          : {
-              OR: [
-                { creatorId: userId },
-                { permissions: { some: { userId } } },
-              ],
-            }),
+        // Their own, shared with them, or public/unlisted (anyone with the
+        // link); admins can view anything
+        ...detailAccessFilter<Prisma.SnippetWhereInput>(
+          [{ creatorId: userId }, { permissions: { some: { userId } } }],
+          admin,
+        ),
       },
       include: {
         creator: {
@@ -206,6 +223,7 @@ export class SnippetService {
         name: snippet.name,
         code: snippet.code,
         description: snippet.description,
+        visibility: snippet.visibility,
         creator: { connect: { id: user.userId } },
         tags: {
           connectOrCreate: snippet.tags.map((name) => ({
@@ -258,6 +276,12 @@ export class SnippetService {
     }
 
     await this.assertCanModify(id, userId);
+    if (
+      updateSnippetDto.visibility &&
+      updateSnippetDto.visibility !== existingSnippet.visibility
+    ) {
+      await this.assertCanChangeVisibility(existingSnippet.creatorId, userId);
+    }
 
     const snippet = await this.prisma.$transaction(async (tx) => {
       if (updateSnippetDto.tags) {
@@ -277,6 +301,7 @@ export class SnippetService {
           name: updateSnippetDto.name,
           code: updateSnippetDto.code,
           description: updateSnippetDto.description,
+          visibility: updateSnippetDto.visibility,
 
           // We conditionally add the 'tags' object only if it exists in the DTO
           ...(updateSnippetDto.tags && {
