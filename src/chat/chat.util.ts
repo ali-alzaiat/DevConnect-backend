@@ -29,8 +29,10 @@ export function mapMessageToDTO(message: MessageWithAuthor): ChatMessageDto {
   return {
     id: message.id,
     chatId: message.chatId,
-    content: message.content,
+    content: message.deletedAt ? '' : message.content,
     createdAt: message.createdAt,
+    editedAt: message.editedAt,
+    deleted: message.deletedAt !== null,
     author: message.author
       ? { id: message.author.id, name: message.author.name }
       : null,

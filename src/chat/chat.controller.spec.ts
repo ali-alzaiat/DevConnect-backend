@@ -23,6 +23,8 @@ const message = {
   chatId: 4,
   content: 'hello',
   createdAt: new Date('2026-12-18T10:00:00Z'),
+  editedAt: null,
+  deleted: false,
   author: { id: 1, name: 'Me' },
 };
 
@@ -43,8 +45,19 @@ describe('ChatController', () => {
       markRead: jest.fn().mockResolvedValue(undefined),
       getMemberIds: jest.fn().mockResolvedValue([1, 2]),
       findPeople: jest.fn().mockResolvedValue([{ id: 2, name: 'Sara' }]),
+      editMessage: jest.fn().mockResolvedValue({ ...message, content: 'new' }),
+      deleteMessage: jest
+        .fn()
+        .mockResolvedValue({ ...message, content: '', deleted: true }),
+      leaveChat: jest.fn().mockResolvedValue([2, 3]),
+      getUnreadTotal: jest.fn().mockResolvedValue({ total: 3 }),
     };
-    chatGateway = { emitMessage: jest.fn(), emitChatCreated: jest.fn() };
+    chatGateway = {
+      emitMessage: jest.fn(),
+      emitChatCreated: jest.fn(),
+      emitMessageUpdated: jest.fn(),
+      emitMemberLeft: jest.fn(),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ChatController],
@@ -197,5 +210,49 @@ describe('ChatController', () => {
       .send({ lastMessageId: 12 })
       .expect(204);
     expect(chatService.markRead).toHaveBeenCalledWith(4, 1, 12);
+  });
+
+  it('GET /chat/unread returns the unread total', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/chat/unread')
+      .expect(200);
+    expect(res.body).toEqual({ total: 3 });
+    expect(chatService.getUnreadTotal).toHaveBeenCalledWith(1);
+    expect(chatService.getChat).not.toHaveBeenCalled();
+  });
+
+  it('PATCH /chat/:id/messages/:messageId edits and notifies members', async () => {
+    await request(app.getHttpServer())
+      .patch('/chat/4/messages/9')
+      .send({ content: ' new ' })
+      .expect(200);
+    expect(chatService.editMessage).toHaveBeenCalledWith(4, 9, 1, 'new');
+    expect(chatGateway.emitMessageUpdated).toHaveBeenCalledWith(
+      [1, 2],
+      expect.objectContaining({ content: 'new' }),
+    );
+  });
+
+  it('PATCH /chat/:id/messages/:messageId rejects blank content', async () => {
+    await request(app.getHttpServer())
+      .patch('/chat/4/messages/9')
+      .send({ content: '  ' })
+      .expect(400);
+    expect(chatService.editMessage).not.toHaveBeenCalled();
+  });
+
+  it('DELETE /chat/:id/messages/:messageId deletes and notifies members', async () => {
+    const res = await request(app.getHttpServer())
+      .delete('/chat/4/messages/9')
+      .expect(200);
+    expect((res.body as { deleted: boolean }).deleted).toBe(true);
+    expect(chatService.deleteMessage).toHaveBeenCalledWith(4, 9, 1);
+    expect(chatGateway.emitMessageUpdated).toHaveBeenCalled();
+  });
+
+  it('DELETE /chat/:id/members/me leaves and tells the others', async () => {
+    await request(app.getHttpServer()).delete('/chat/4/members/me').expect(204);
+    expect(chatService.leaveChat).toHaveBeenCalledWith(4, 1);
+    expect(chatGateway.emitMemberLeft).toHaveBeenCalledWith([2, 3], 4, 1);
   });
 });

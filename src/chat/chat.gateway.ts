@@ -1,15 +1,24 @@
 import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import {
+  ConnectedSocket,
+  MessageBody,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { ChatPresenceService } from './chat-presence.service';
 import { ChatService } from './chat.service';
-import { ChatEvents, PresenceUpdate, userRoom } from './chat.events';
+import {
+  ChatEvents,
+  MemberLeft,
+  PresenceUpdate,
+  TypingEvent,
+  userRoom,
+} from './chat.events';
 import { ChatMessageDto } from './dto/chat-message.dto';
 
 interface ChatSocketData {
@@ -65,6 +74,39 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   emitMessage(memberIds: number[], message: ChatMessageDto): void {
     this.toUsers(memberIds).emit(ChatEvents.MessageNew, message);
+  }
+
+  emitMessageUpdated(memberIds: number[], message: ChatMessageDto): void {
+    this.toUsers(memberIds).emit(ChatEvents.MessageUpdated, message);
+  }
+
+  /** Tells the remaining members, and the leaver's other tabs, who left. */
+  emitMemberLeft(remainingIds: number[], chatId: number, userId: number): void {
+    const event: MemberLeft = { chatId, userId };
+    this.toUsers([...remainingIds, userId]).emit(ChatEvents.MemberLeft, event);
+  }
+
+  /**
+   * Relays "is typing" to the chat's other members. Nothing is stored, and a
+   * client that isn't in the chat is ignored.
+   */
+  @SubscribeMessage(ChatEvents.Typing)
+  async handleTyping(
+    @ConnectedSocket() client: ChatSocket,
+    @MessageBody() body: unknown,
+  ): Promise<void> {
+    const userId = client.data.userId;
+    const chatId = (body as { chatId?: unknown } | null)?.chatId;
+    if (!userId || typeof chatId !== 'number' || !Number.isInteger(chatId)) {
+      return;
+    }
+    if (!(await this.chatService.isMember(chatId, userId))) return;
+
+    const memberIds = await this.chatService.getMemberIds(chatId);
+    const others = memberIds.filter((id) => id !== userId);
+    if (others.length === 0) return;
+    const event: TypingEvent = { chatId, userId };
+    this.toUsers(others).emit(ChatEvents.Typing, event);
   }
 
   emitChatCreated(memberIds: number[], chatId: number): void {

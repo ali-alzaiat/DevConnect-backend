@@ -7,7 +7,11 @@ import { ChatService } from './chat.service';
 describe('ChatGateway', () => {
   let gateway: ChatGateway;
   let jwtService: { verify: jest.Mock };
-  let chatService: { getContactIds: jest.Mock };
+  let chatService: {
+    getContactIds: jest.Mock;
+    isMember: jest.Mock;
+    getMemberIds: jest.Mock;
+  };
   let emit: jest.Mock;
   let to: jest.Mock;
 
@@ -20,7 +24,11 @@ describe('ChatGateway', () => {
 
   beforeEach(() => {
     jwtService = { verify: jest.fn() };
-    chatService = { getContactIds: jest.fn().mockResolvedValue([2, 3]) };
+    chatService = {
+      getContactIds: jest.fn().mockResolvedValue([2, 3]),
+      isMember: jest.fn().mockResolvedValue(true),
+      getMemberIds: jest.fn().mockResolvedValue([1, 2, 3]),
+    };
     emit = jest.fn();
     to = jest.fn(() => ({ emit }));
     gateway = new ChatGateway(
@@ -81,6 +89,8 @@ describe('ChatGateway', () => {
       chatId: 4,
       content: 'hi',
       createdAt: new Date(),
+      editedAt: null,
+      deleted: false,
       author: { id: 1, name: 'Me' },
     };
     gateway.emitMessage([1, 2], message);
@@ -92,5 +102,57 @@ describe('ChatGateway', () => {
     gateway.emitChatCreated([2], 4);
     expect(to).toHaveBeenCalledWith(['user:2']);
     expect(emit).toHaveBeenCalledWith('chat:new', { chatId: 4 });
+  });
+
+  it('emits message:updated to every member room', () => {
+    const message = {
+      id: 1,
+      chatId: 4,
+      content: '',
+      createdAt: new Date(),
+      editedAt: null,
+      deleted: true,
+      author: { id: 1, name: 'Me' },
+    };
+    gateway.emitMessageUpdated([1, 2], message);
+    expect(emit).toHaveBeenCalledWith('message:updated', message);
+  });
+
+  it('tells the remaining members and the leaver who left', () => {
+    gateway.emitMemberLeft([2, 3], 4, 1);
+    expect(to).toHaveBeenCalledWith(['user:2', 'user:3', 'user:1']);
+    expect(emit).toHaveBeenCalledWith('chat:member-left', {
+      chatId: 4,
+      userId: 1,
+    });
+  });
+
+  describe('typing', () => {
+    const typingClient = () => {
+      const client = makeClient('t');
+      client.data.userId = 1;
+      return client;
+    };
+
+    it('relays typing to the other members only', async () => {
+      await gateway.handleTyping(typingClient() as never, { chatId: 4 });
+      expect(chatService.isMember).toHaveBeenCalledWith(4, 1);
+      expect(to).toHaveBeenCalledWith(['user:2', 'user:3']);
+      expect(emit).toHaveBeenCalledWith('typing', { chatId: 4, userId: 1 });
+    });
+
+    it('ignores chats the user is not in', async () => {
+      chatService.isMember.mockResolvedValue(false);
+      await gateway.handleTyping(typingClient() as never, { chatId: 4 });
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('ignores bad payloads and unauthenticated sockets', async () => {
+      await gateway.handleTyping(typingClient() as never, { chatId: 'x' });
+      await gateway.handleTyping(typingClient() as never, null);
+      await gateway.handleTyping(makeClient() as never, { chatId: 4 });
+      expect(chatService.isMember).not.toHaveBeenCalled();
+      expect(emit).not.toHaveBeenCalled();
+    });
   });
 });

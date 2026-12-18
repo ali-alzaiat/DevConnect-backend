@@ -177,9 +177,12 @@ model ChatMember {
 }
 
 model Message {
-  id        Int      @id @default(autoincrement())
-  content   String   @db.Text
-  createdAt DateTime @default(now())
+  id        Int       @id @default(autoincrement())
+  content   String    @db.Text
+  createdAt DateTime  @default(now())
+  editedAt  DateTime?
+  // Deleted messages keep their row (and place in history) with empty content
+  deletedAt DateTime?
 
   // Relations
   authorId Int?

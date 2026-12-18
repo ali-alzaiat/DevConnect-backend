@@ -1,5 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { ChatService } from './chat.service';
 import { ConfigService } from '@nestjs/config';
@@ -12,6 +16,8 @@ const makeMessage = (id: number, authorId = 2) => ({
   chatId: 1,
   content: `message ${id}`,
   createdAt: now,
+  editedAt: null as Date | null,
+  deletedAt: null as Date | null,
   authorId,
   author: { id: authorId, name: authorId === 1 ? 'Me' : 'Sara' },
 });
@@ -58,18 +64,23 @@ describe('ChatService', () => {
       chat: {
         findMany: jest.fn(),
         findFirst: jest.fn(),
+        findUniqueOrThrow: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
+        delete: jest.fn(),
       },
       chatMember: {
         findUnique: jest.fn(),
         findMany: jest.fn(),
         update: jest.fn(),
+        delete: jest.fn(),
+        count: jest.fn(),
       },
       message: {
         findMany: jest.fn(),
         findFirst: jest.fn(),
         create: jest.fn(),
+        update: jest.fn(),
         count: jest.fn().mockResolvedValue(0),
       },
       user: { count: jest.fn(), findMany: jest.fn() },
@@ -376,6 +387,8 @@ describe('ChatService', () => {
         chatId: 1,
         content: 'message 11',
         createdAt: now,
+        editedAt: null,
+        deleted: false,
         author: { id: 1, name: 'Me' },
       });
     });
@@ -460,5 +473,153 @@ describe('ChatService', () => {
         }),
       );
     });
+  });
+
+  describe('editMessage and deleteMessage', () => {
+    beforeEach(() => {
+      prisma.chatMember.findUnique.mockResolvedValue({ lastReadAt: now });
+    });
+
+    it('edits your own message and marks it edited', async () => {
+      prisma.message.findFirst.mockResolvedValue({
+        authorId: 1,
+        deletedAt: null,
+      });
+      prisma.message.update.mockResolvedValue({
+        ...makeMessage(5, 1),
+        content: 'fixed',
+        editedAt: now,
+      });
+
+      const result = await service.editMessage(1, 5, 1, 'fixed');
+
+      expect(prisma.message.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 5 },
+          data: { content: 'fixed', editedAt: expect.any(Date) as Date },
+        }),
+      );
+      expect(result).toMatchObject({
+        content: 'fixed',
+        editedAt: now,
+        deleted: false,
+      });
+    });
+
+    it("refuses to change someone else's message", async () => {
+      prisma.message.findFirst.mockResolvedValue({
+        authorId: 2,
+        deletedAt: null,
+      });
+      await expect(service.editMessage(1, 5, 1, 'x')).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.deleteMessage(1, 5, 1)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.message.update).not.toHaveBeenCalled();
+    });
+
+    it('treats missing and already deleted messages as not found', async () => {
+      prisma.message.findFirst.mockResolvedValueOnce(null);
+      await expect(service.editMessage(1, 5, 1, 'x')).rejects.toThrow(
+        NotFoundException,
+      );
+      prisma.message.findFirst.mockResolvedValueOnce({
+        authorId: 1,
+        deletedAt: now,
+      });
+      await expect(service.deleteMessage(1, 5, 1)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('deletes by clearing the content and keeping the row', async () => {
+      prisma.message.findFirst.mockResolvedValue({
+        authorId: 1,
+        deletedAt: null,
+      });
+      prisma.message.update.mockResolvedValue({
+        ...makeMessage(5, 1),
+        content: '',
+        deletedAt: now,
+      });
+
+      const result = await service.deleteMessage(1, 5, 1);
+
+      expect(prisma.message.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { content: '', deletedAt: expect.any(Date) as Date },
+        }),
+      );
+      expect(result).toMatchObject({ content: '', deleted: true });
+    });
+
+    it('hides the content of deleted messages when listing them', async () => {
+      prisma.message.findMany.mockResolvedValue([
+        { ...makeMessage(5), deletedAt: now },
+      ]);
+      const page = await service.getMessages(1, 1);
+      expect(page.data[0]).toMatchObject({ content: '', deleted: true });
+    });
+  });
+
+  describe('leaveChat', () => {
+    beforeEach(() => {
+      prisma.chatMember.findUnique.mockResolvedValue({ lastReadAt: now });
+    });
+
+    it('removes the member from a group and returns who is left', async () => {
+      prisma.chat.findUniqueOrThrow.mockResolvedValue({ name: 'Team' });
+      prisma.chatMember.findMany.mockResolvedValue([
+        { userId: 2 },
+        { userId: 3 },
+      ]);
+
+      await expect(service.leaveChat(1, 1)).resolves.toEqual([2, 3]);
+      expect(prisma.chatMember.delete).toHaveBeenCalledWith({
+        where: { chatId_userId: { chatId: 1, userId: 1 } },
+      });
+      expect(prisma.chat.delete).not.toHaveBeenCalled();
+    });
+
+    it('deletes the group when the last member leaves', async () => {
+      prisma.chat.findUniqueOrThrow.mockResolvedValue({ name: 'Team' });
+      prisma.chatMember.findMany.mockResolvedValue([]);
+
+      await expect(service.leaveChat(1, 1)).resolves.toEqual([]);
+      expect(prisma.chat.delete).toHaveBeenCalledWith({ where: { id: 1 } });
+    });
+
+    it('refuses to leave a direct chat', async () => {
+      prisma.chat.findUniqueOrThrow.mockResolvedValue({ name: null });
+      await expect(service.leaveChat(1, 1)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(prisma.chatMember.delete).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 for chats the user is not in', async () => {
+      prisma.chatMember.findUnique.mockResolvedValue(null);
+      await expect(service.leaveChat(1, 1)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('getUnreadTotal', () => {
+    it('sums unread messages across chats', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ total: BigInt(7) }]);
+      await expect(service.getUnreadTotal(1)).resolves.toEqual({ total: 7 });
+    });
+
+    it('is zero when there is nothing unread', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ total: 0 }]);
+      await expect(service.getUnreadTotal(1)).resolves.toEqual({ total: 0 });
+    });
+  });
+
+  it('isMember checks membership without throwing', async () => {
+    prisma.chatMember.count.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    await expect(service.isMember(1, 1)).resolves.toBe(true);
+    await expect(service.isMember(1, 9)).resolves.toBe(false);
   });
 });

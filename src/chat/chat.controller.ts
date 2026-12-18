@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
   Res,
@@ -25,8 +27,10 @@ import {
   ChatMessageDto,
   ChatUserDto,
   MessagePageDto,
+  UnreadTotalDto,
 } from './dto/chat-message.dto';
 import { SendMessageDto } from './dto/send-message.dto';
+import { EditMessageDto } from './dto/edit-message.dto';
 
 @ApiTags('Chats')
 @Controller('chat')
@@ -63,6 +67,16 @@ export class ChatController {
     @CurrentUser() user: UserEntity,
   ): Promise<ChatUserDto[]> {
     return this.chatService.findPeople(user.userId, query);
+  }
+
+  @Get('unread')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "Count unread messages across all of the user's chats",
+  })
+  @ApiResponse({ status: 200, type: UnreadTotalDto })
+  getUnreadTotal(@CurrentUser() user: UserEntity): Promise<UnreadTotalDto> {
+    return this.chatService.getUnreadTotal(user.userId);
   }
 
   @Post()
@@ -144,6 +158,71 @@ export class ChatController {
     const memberIds = await this.chatService.getMemberIds(id);
     this.chatGateway.emitMessage(memberIds, message);
     return message;
+  }
+
+  @Patch(':id/messages/:messageId')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Edit one of your own messages' })
+  @ApiResponse({ status: 200, type: ChatMessageDto })
+  @ApiResponse({ status: 403, description: 'Not your message' })
+  @ApiResponse({ status: 404, description: 'Chat or message not found' })
+  async editMessage(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('messageId', ParseIntPipe) messageId: number,
+    @Body() body: EditMessageDto,
+    @CurrentUser() user: UserEntity,
+  ): Promise<ChatMessageDto> {
+    const message = await this.chatService.editMessage(
+      id,
+      messageId,
+      user.userId,
+      body.content,
+    );
+    const memberIds = await this.chatService.getMemberIds(id);
+    this.chatGateway.emitMessageUpdated(memberIds, message);
+    return message;
+  }
+
+  @Delete(':id/messages/:messageId')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Delete one of your own messages',
+    description:
+      'The message stays in the history as deleted, with its content removed.',
+  })
+  @ApiResponse({ status: 200, type: ChatMessageDto })
+  @ApiResponse({ status: 403, description: 'Not your message' })
+  @ApiResponse({ status: 404, description: 'Chat or message not found' })
+  async deleteMessage(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('messageId', ParseIntPipe) messageId: number,
+    @CurrentUser() user: UserEntity,
+  ): Promise<ChatMessageDto> {
+    const message = await this.chatService.deleteMessage(
+      id,
+      messageId,
+      user.userId,
+    );
+    const memberIds = await this.chatService.getMemberIds(id);
+    this.chatGateway.emitMessageUpdated(memberIds, message);
+    return message;
+  }
+
+  @Delete(':id/members/me')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Leave a group chat',
+    description: 'A group is deleted when its last member leaves.',
+  })
+  @ApiResponse({ status: 204, description: 'Left the chat' })
+  @ApiResponse({ status: 400, description: 'Direct chats cannot be left' })
+  @ApiResponse({ status: 404, description: 'Chat not found' })
+  async leaveChat(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: UserEntity,
+  ): Promise<void> {
+    const remaining = await this.chatService.leaveChat(id, user.userId);
+    this.chatGateway.emitMemberLeft(remaining, id, user.userId);
   }
 
   @Post(':id/read')

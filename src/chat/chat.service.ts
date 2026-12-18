@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -12,6 +13,7 @@ import {
   ChatMessageDto,
   ChatUserDto,
   MessagePageDto,
+  UnreadTotalDto,
 } from './dto/chat-message.dto';
 import {
   ChatWithRelations,
@@ -33,10 +35,6 @@ export class ChatService {
     private presence: ChatPresenceService,
   ) {}
 
-  /**
-   * Returns one page of the user's chats, most recently active first.
-   * `q` matches the group name or any other member's name.
-   */
   /** People the user can start a chat with: everyone else, by name. */
   async findPeople(
     userId: number,
@@ -53,6 +51,10 @@ export class ChatService {
     });
   }
 
+  /**
+   * Returns one page of the user's chats, most recently active first.
+   * `q` matches the group name or any other member's name.
+   */
   async getChats(
     userId: number,
     options: { cursor?: string; limit?: number; q?: string } = {},
@@ -267,6 +269,92 @@ export class ChatService {
     });
   }
 
+  /** Edits one of the user's own messages. Deleted messages can't be edited. */
+  async editMessage(
+    chatId: number,
+    messageId: number,
+    userId: number,
+    content: string,
+  ): Promise<ChatMessageDto> {
+    await this.findOwnMessage(chatId, messageId, userId);
+    const message = await this.prisma.message.update({
+      where: { id: messageId },
+      data: { content, editedAt: new Date() },
+      include: messageInclude,
+    });
+    return mapMessageToDTO(message);
+  }
+
+  /**
+   * Deletes one of the user's own messages. The row stays, with its content
+   * cleared, so history paging and the chat's order are unchanged.
+   */
+  async deleteMessage(
+    chatId: number,
+    messageId: number,
+    userId: number,
+  ): Promise<ChatMessageDto> {
+    await this.findOwnMessage(chatId, messageId, userId);
+    const message = await this.prisma.message.update({
+      where: { id: messageId },
+      data: { content: '', deletedAt: new Date() },
+      include: messageInclude,
+    });
+    return mapMessageToDTO(message);
+  }
+
+  /**
+   * Removes the user from a group chat and returns who is left. A group
+   * whose last member leaves is deleted with its messages. Direct chats
+   * can't be left.
+   */
+  async leaveChat(chatId: number, userId: number): Promise<number[]> {
+    await this.assertMember(chatId, userId);
+    const chat = await this.prisma.chat.findUniqueOrThrow({
+      where: { id: chatId },
+      select: { name: true },
+    });
+    if (chat.name === null) {
+      throw new BadRequestException('Only group chats can be left');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.chatMember.delete({
+        where: { chatId_userId: { chatId, userId } },
+      });
+      const remaining = await tx.chatMember.findMany({
+        where: { chatId },
+        select: { userId: true },
+      });
+      if (remaining.length === 0) {
+        await tx.chat.delete({ where: { id: chatId } });
+      }
+      return remaining.map((m) => m.userId);
+    });
+  }
+
+  /** Unread messages across all of the user's chats, for the sidebar badge. */
+  async getUnreadTotal(userId: number): Promise<UnreadTotalDto> {
+    const [row] = await this.prisma.$queryRaw<{ total: bigint | number }[]>`
+      SELECT COUNT(*) AS total
+      FROM ChatMember cm
+      JOIN Message m ON m.chatId = cm.chatId
+      WHERE cm.userId = ${userId}
+        AND m.createdAt > cm.lastReadAt
+        AND m.deletedAt IS NULL
+        AND (m.authorId IS NULL OR m.authorId <> ${userId})
+    `;
+    return { total: Number(row?.total ?? 0) };
+  }
+
+  /** Whether the user is in the chat, without throwing (for socket events). */
+  async isMember(chatId: number, userId: number): Promise<boolean> {
+    const count = await this.prisma.chatMember.count({
+      where: { chatId, userId },
+    });
+    return count > 0;
+  }
+
   async getMemberIds(chatId: number): Promise<number[]> {
     const members = await this.prisma.chatMember.findMany({
       where: { chatId },
@@ -288,6 +376,24 @@ export class ChatService {
     return members.map((m) => m.userId);
   }
 
+  private async findOwnMessage(
+    chatId: number,
+    messageId: number,
+    userId: number,
+  ): Promise<void> {
+    await this.assertMember(chatId, userId);
+    const message = await this.prisma.message.findFirst({
+      where: { id: messageId, chatId },
+      select: { authorId: true, deletedAt: true },
+    });
+    if (!message || message.deletedAt) {
+      throw new NotFoundException('Message not found');
+    }
+    if (message.authorId !== userId) {
+      throw new ForbiddenException('You can only change your own messages');
+    }
+  }
+
   private async assertMember(
     chatId: number,
     userId: number,
@@ -304,7 +410,8 @@ export class ChatService {
   /**
    * Unread counts for several chats in one query. Prisma's groupBy can't
    * compare each message with its own member's lastReadAt, so this is raw SQL.
-   * Messages from deleted accounts (authorId NULL) count as unread too.
+   * Messages from deleted accounts (authorId NULL) count as unread too;
+   * deleted messages don't.
    */
   private async countUnread(
     chatIds: number[],
@@ -319,6 +426,7 @@ export class ChatService {
       JOIN ChatMember cm ON cm.chatId = m.chatId AND cm.userId = ${userId}
       WHERE m.chatId IN (${Prisma.join(chatIds)})
         AND m.createdAt > cm.lastReadAt
+        AND m.deletedAt IS NULL
         AND (m.authorId IS NULL OR m.authorId <> ${userId})
       GROUP BY m.chatId
     `;
