@@ -109,11 +109,12 @@ async function main() {
       users,
       faker.number.int({ min: 2, max: 5 }),
     );
+    // Two-person chats are direct messages and have no name
     const chat = await prisma.chat.create({
       data: {
-        name: faker.company.name(),
-        users: {
-          connect: chatUsers.map((u) => ({ id: u.id })),
+        name: chatUsers.length > 2 ? faker.company.name() : null,
+        members: {
+          create: chatUsers.map((u) => ({ userId: u.id })),
         },
       },
     });

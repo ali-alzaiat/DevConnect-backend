@@ -5,6 +5,7 @@ import { WINSTON_MODULE_NEST_PROVIDER } from 'nest-winston';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { ConfigService } from '@nestjs/config';
+import { SocketIoAdapter } from './common/adapters/socket-io.adapter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -29,9 +30,13 @@ async function bootstrap() {
   const frontendUrl = configService.get<string>('FRONTEND_URL');
   app.enableCors({
     origin: frontendUrl ? [frontendUrl] : false,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
   });
+  const socketAdapter = new SocketIoAdapter(app, frontendUrl);
+  const redisUrl = configService.get<string>('REDIS_URL');
+  if (redisUrl) await socketAdapter.connectToRedis(redisUrl);
+  app.useWebSocketAdapter(socketAdapter);
 
   const logger = app.get<LoggerService>(WINSTON_MODULE_NEST_PROVIDER);
 

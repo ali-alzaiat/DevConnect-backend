@@ -23,11 +23,11 @@ model User {
   updatedAt DateTime @updatedAt
 
   // Relations
-  articles Article[]
-  projects Project[]
-  snippets Snippet[]
-  messages Message[]
-  chats    Chat[]    @relation("UserChats")
+  articles    Article[]
+  projects    Project[]
+  snippets    Snippet[]
+  messages    Message[]
+  chatMembers ChatMember[]
 
   // Permissions
   articlePermissions ArticlePermission[]
@@ -158,14 +158,31 @@ model Chat {
   updatedAt DateTime @updatedAt
 
   // Relations
-  users    User[]    @relation("UserChats")
+  members  ChatMember[]
   messages Message[]
 }
 
+// Explicit join table so each member can track what they have read
+model ChatMember {
+  chatId     Int
+  userId     Int
+  joinedAt   DateTime @default(now())
+  lastReadAt DateTime @default(now())
+
+  chat Chat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([chatId, userId])
+  @@index([userId])
+}
+
 model Message {
-  id        Int      @id @default(autoincrement())
-  content   String
-  createdAt DateTime @default(now())
+  id        Int       @id @default(autoincrement())
+  content   String    @db.Text
+  createdAt DateTime  @default(now())
+  editedAt  DateTime?
+  // Deleted messages keep their row (and place in history) with empty content
+  deletedAt DateTime?
 
   // Relations
   authorId Int?
@@ -173,6 +190,10 @@ model Message {
 
   author User? @relation(fields: [authorId], references: [id], onDelete: SetNull)
   chat   Chat  @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  // (chatId, id) serves message paging; (chatId, createdAt) serves unread counts
+  @@index([chatId, id])
+  @@index([chatId, createdAt])
 }
 
 enum PermissionLevel {
