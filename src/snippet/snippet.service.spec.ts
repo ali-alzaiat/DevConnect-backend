@@ -18,6 +18,9 @@ describe('SnippetService', () => {
     user: {
       findUnique: jest.fn(),
     },
+    snippetPermission: {
+      findMany: jest.fn(),
+    },
     $transaction: jest.fn(),
   };
   const mockCacheManager = {
@@ -72,6 +75,42 @@ describe('SnippetService', () => {
       mockPrisma.snippet.findFirst.mockResolvedValue(null);
       await expect(service.deleteSnippet(1, 1)).rejects.toThrow(
         ForbiddenException,
+      );
+    });
+  });
+  describe('list filter', () => {
+    it('matches own or shared snippets by id so MySQL can use the indexes', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.snippetPermission.findMany.mockResolvedValue([
+        { snippetId: 4 },
+        { snippetId: 9 },
+      ]);
+      mockPrisma.snippet.findMany.mockResolvedValue([]);
+      mockPrisma.snippet.count.mockResolvedValue(0);
+
+      await service.getAllSnippets(1, 10, undefined, 7);
+
+      expect(mockPrisma.snippetPermission.findMany).toHaveBeenCalledWith({
+        where: { userId: 7 },
+        select: { snippetId: true },
+      });
+      expect(mockPrisma.snippet.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { OR: [{ creatorId: 7 }, { id: { in: [4, 9] } }] },
+        }),
+      );
+    });
+
+    it('skips the permission lookup for admins', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'ADMIN' });
+      mockPrisma.snippet.findMany.mockResolvedValue([]);
+      mockPrisma.snippet.count.mockResolvedValue(0);
+
+      await service.getAllSnippets(1, 10, undefined, 7);
+
+      expect(mockPrisma.snippetPermission.findMany).not.toHaveBeenCalled();
+      expect(mockPrisma.snippet.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {} }),
       );
     });
   });

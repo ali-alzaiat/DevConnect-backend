@@ -18,6 +18,9 @@ describe('ProjectService', () => {
     user: {
       findUnique: jest.fn(),
     },
+    projectPermission: {
+      findMany: jest.fn(),
+    },
     $transaction: jest.fn(),
   };
   const mockCacheManager = {
@@ -69,6 +72,42 @@ describe('ProjectService', () => {
       });
       await expect(service.deleteProject(1, 1)).rejects.toThrow(
         ForbiddenException,
+      );
+    });
+  });
+  describe('list filter', () => {
+    it('matches own or shared projects by id so MySQL can use the indexes', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.projectPermission.findMany.mockResolvedValue([
+        { projectId: 4 },
+        { projectId: 9 },
+      ]);
+      mockPrisma.project.findMany.mockResolvedValue([]);
+      mockPrisma.project.count.mockResolvedValue(0);
+
+      await service.getAllProjects({}, 7);
+
+      expect(mockPrisma.projectPermission.findMany).toHaveBeenCalledWith({
+        where: { userId: 7 },
+        select: { projectId: true },
+      });
+      expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { OR: [{ ownerId: 7 }, { id: { in: [4, 9] } }] },
+        }),
+      );
+    });
+
+    it('skips the permission lookup for admins', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'ADMIN' });
+      mockPrisma.project.findMany.mockResolvedValue([]);
+      mockPrisma.project.count.mockResolvedValue(0);
+
+      await service.getAllProjects({}, 7);
+
+      expect(mockPrisma.projectPermission.findMany).not.toHaveBeenCalled();
+      expect(mockPrisma.project.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {} }),
       );
     });
   });
