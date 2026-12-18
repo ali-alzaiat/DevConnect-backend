@@ -42,6 +42,7 @@ describe('ChatController', () => {
       sendMessage: jest.fn().mockResolvedValue(message),
       markRead: jest.fn().mockResolvedValue(undefined),
       getMemberIds: jest.fn().mockResolvedValue([1, 2]),
+      findPeople: jest.fn().mockResolvedValue([{ id: 2, name: 'Sara' }]),
     };
     chatGateway = { emitMessage: jest.fn(), emitChatCreated: jest.fn() };
 
@@ -95,6 +96,24 @@ describe('ChatController', () => {
 
   it('GET /chat rejects a limit over 100', async () => {
     await request(app.getHttpServer()).get('/chat?limit=500').expect(400);
+  });
+
+  it('GET /chat/people searches people for any signed-in user', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/chat/people?q=%20sa%20&limit=5')
+      .expect(200);
+    expect(res.body).toEqual([{ id: 2, name: 'Sara' }]);
+    expect(chatService.findPeople).toHaveBeenCalledWith(1, {
+      q: 'sa',
+      limit: 5,
+    });
+    expect(chatService.getChat).not.toHaveBeenCalled();
+  });
+
+  it('GET /chat/people rejects a limit over 50', async () => {
+    await request(app.getHttpServer())
+      .get('/chat/people?limit=100')
+      .expect(400);
   });
 
   it('GET /chat/:id returns a chat', async () => {

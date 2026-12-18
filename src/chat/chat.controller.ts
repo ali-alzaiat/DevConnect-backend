@@ -17,10 +17,15 @@ import { ChatGateway } from './chat.gateway';
 import { ChatService } from './chat.service';
 import { ChatPageDto, ChatResponseDto } from './dto/chat-response.dto';
 import { GetChatsQueryDto } from './dto/get-chats-query.dto';
+import { FindPeopleQueryDto } from './dto/find-people-query.dto';
 import { MarkReadDto } from './dto/mark-read.dto';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { GetMessagesQueryDto } from './dto/get-messages-query.dto';
-import { MessagePageDto, ChatMessageDto } from './dto/chat-message.dto';
+import {
+  ChatMessageDto,
+  ChatUserDto,
+  MessagePageDto,
+} from './dto/chat-message.dto';
 import { SendMessageDto } from './dto/send-message.dto';
 
 @ApiTags('Chats')
@@ -44,6 +49,20 @@ export class ChatController {
     @CurrentUser() user: UserEntity,
   ): Promise<ChatPageDto> {
     return this.chatService.getChats(user.userId, query);
+  }
+
+  @Get('people')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Find people to start a chat with. Open to every signed-in user and returns only id and name.',
+  })
+  @ApiResponse({ status: 200, type: [ChatUserDto] })
+  findPeople(
+    @Query() query: FindPeopleQueryDto,
+    @CurrentUser() user: UserEntity,
+  ): Promise<ChatUserDto[]> {
+    return this.chatService.findPeople(user.userId, query);
   }
 
   @Post()

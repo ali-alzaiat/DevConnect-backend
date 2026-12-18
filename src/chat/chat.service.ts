@@ -8,7 +8,11 @@ import { ChatPresenceService } from './chat-presence.service';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { ChatPageDto, ChatResponseDto } from './dto/chat-response.dto';
 import { Prisma } from '@prisma/client';
-import { MessagePageDto, ChatMessageDto } from './dto/chat-message.dto';
+import {
+  ChatMessageDto,
+  ChatUserDto,
+  MessagePageDto,
+} from './dto/chat-message.dto';
 import {
   ChatWithRelations,
   chatInclude,
@@ -33,6 +37,22 @@ export class ChatService {
    * Returns one page of the user's chats, most recently active first.
    * `q` matches the group name or any other member's name.
    */
+  /** People the user can start a chat with: everyone else, by name. */
+  async findPeople(
+    userId: number,
+    { q, limit = 20 }: { q?: string; limit?: number } = {},
+  ): Promise<ChatUserDto[]> {
+    return this.prisma.user.findMany({
+      where: {
+        id: { not: userId },
+        ...(q ? { name: { contains: q } } : {}),
+      },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: limit,
+      select: { id: true, name: true },
+    });
+  }
+
   async getChats(
     userId: number,
     options: { cursor?: string; limit?: number; q?: string } = {},

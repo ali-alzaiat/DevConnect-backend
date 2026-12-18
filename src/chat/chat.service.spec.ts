@@ -71,7 +71,7 @@ describe('ChatService', () => {
         create: jest.fn(),
         count: jest.fn().mockResolvedValue(0),
       },
-      user: { count: jest.fn() },
+      user: { count: jest.fn(), findMany: jest.fn() },
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
       $queryRaw: jest.fn().mockResolvedValue([]),
     };
@@ -86,6 +86,32 @@ describe('ChatService', () => {
 
     service = module.get(ChatService);
     presence = module.get(ChatPresenceService);
+  });
+
+  describe('findPeople', () => {
+    it('returns everyone except the current user, id and name only', async () => {
+      prisma.user.findMany.mockResolvedValue([{ id: 2, name: 'Sara' }]);
+      await expect(service.findPeople(1)).resolves.toEqual([
+        { id: 2, name: 'Sara' },
+      ]);
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        where: { id: { not: 1 } },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        take: 20,
+        select: { id: true, name: true },
+      });
+    });
+
+    it('filters by name and respects the limit', async () => {
+      prisma.user.findMany.mockResolvedValue([]);
+      await service.findPeople(1, { q: 'sa', limit: 5 });
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: { not: 1 }, name: { contains: 'sa' } },
+          take: 5,
+        }),
+      );
+    });
   });
 
   describe('getChats', () => {
