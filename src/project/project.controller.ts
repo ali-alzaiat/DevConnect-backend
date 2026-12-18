@@ -81,7 +81,7 @@ export class ProjectController {
     @Query() filters: ProjectListingFilter,
     @CurrentUser() user: UserEntity,
   ): Promise<PaginatedResponseDto<ProjectResponseDto>> {
-    return await this.projectService.getAllProjects(filters, user.userId);
+    return await this.projectService.getAllProjects(filters, user);
   }
 
   @Get(':id')
@@ -93,7 +93,7 @@ export class ProjectController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: UserEntity,
   ): Promise<ProjectResponseDto> {
-    return this.projectService.getProjectById(id, user.userId);
+    return this.projectService.getProjectById(id, user);
   }
 
   @Patch(':id')
@@ -105,7 +105,7 @@ export class ProjectController {
     @Body() updateProjectDto: UpdateProjectDto,
     @CurrentUser() user: UserEntity,
   ) {
-    return this.projectService.update(id, updateProjectDto, user.userId);
+    return this.projectService.update(id, updateProjectDto, user);
   }
 
   @Delete(':id')
@@ -116,6 +116,6 @@ export class ProjectController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: UserEntity,
   ) {
-    return this.projectService.deleteProject(id, user.userId);
+    return this.projectService.deleteProject(id, user);
   }
 }

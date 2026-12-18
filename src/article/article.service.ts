@@ -17,6 +17,7 @@ import { updateArticleDto } from './dto/update-article.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ItemPermission } from 'src/types/item-permission';
+import { AuthUser, isAdmin } from 'src/auth/auth-user';
 
 @Injectable()
 export class ArticleService {
@@ -54,8 +55,9 @@ export class ArticleService {
     page: number = 1,
     limit: number = 10,
     q?: string,
-    userId?: number,
+    user?: AuthUser,
   ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
+    const userId = user?.userId;
     const cacheKey = await this.getCacheKey(page, limit, q, userId);
     const cachedData: PaginatedResponseDto<ArticleResponseDto> | undefined =
       await this.cacheManager.get(cacheKey);
@@ -70,7 +72,7 @@ export class ArticleService {
     const where: Prisma.ArticleWhereInput = {
       // Users only see articles they wrote or that are shared with them;
       // admins see everything
-      ...(userId && (await this.isAdmin(userId))
+      ...(isAdmin(user)
         ? {}
         : {
             OR: [{ authorId: userId }, { permissions: { some: { userId } } }],
@@ -125,18 +127,10 @@ export class ArticleService {
     return res;
   }
 
-  private async isAdmin(userId?: number): Promise<boolean> {
-    if (!userId) return false;
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { role: true },
-    });
-    return user?.role === 'ADMIN';
-  }
-
   /** Throws unless the user wrote the article, has EDIT access, or is an admin */
-  private async assertCanModify(id: number, userId: number) {
-    if (await this.isAdmin(userId)) return;
+  private async assertCanModify(id: number, user: AuthUser) {
+    if (isAdmin(user)) return;
+    const { userId } = user;
     const article = await this.prisma.article.findFirst({
       where: {
         id,
@@ -156,9 +150,10 @@ export class ArticleService {
 
   async getArticleById(
     id: number,
-    userId?: number,
+    user?: AuthUser,
   ): Promise<ArticleResponseDto> {
-    const admin = await this.isAdmin(userId);
+    const userId = user?.userId;
+    const admin = isAdmin(user);
     const article = await this.prisma.article.findFirst({
       where: {
         id,
@@ -225,7 +220,7 @@ export class ArticleService {
   async updateArticle(
     articleId: number,
     updateArticleDto: updateArticleDto,
-    userId: number,
+    user: AuthUser,
   ): Promise<ArticleResponseDto> {
     const article = await this.prisma.article.findUnique({
       where: { id: articleId },
@@ -235,7 +230,7 @@ export class ArticleService {
       throw new NotFoundException(`Article with ID ${articleId} not found`);
     }
 
-    await this.assertCanModify(articleId, userId);
+    await this.assertCanModify(articleId, user);
 
     const updatedArticle = await this.prisma.article.update({
       where: { id: articleId },
@@ -247,7 +242,7 @@ export class ArticleService {
     return mapArticleToDTO(updatedArticle);
   }
 
-  async deleteArticle(id: number, userId: number): Promise<void> {
+  async deleteArticle(id: number, user: AuthUser): Promise<void> {
     const article = await this.prisma.article.findUnique({
       where: { id },
     });
@@ -256,7 +251,7 @@ export class ArticleService {
       throw new NotFoundException(`Article with ID ${id} not found`);
     }
 
-    await this.assertCanModify(id, userId);
+    await this.assertCanModify(id, user);
 
     await this.prisma.article.delete({
       where: { id },

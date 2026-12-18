@@ -3,6 +3,9 @@ import { ArticleService } from './article.service';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { NotFoundException, ForbiddenException } from '@nestjs/common';
+import { AuthUser } from 'src/auth/auth-user';
+
+const USER: AuthUser = { userId: 1, role: 'USER' };
 
 describe('ArticleService', () => {
   let service: ArticleService;
@@ -72,11 +75,35 @@ describe('ArticleService', () => {
 
   describe('getArticleById', () => {
     it('should throw NotFoundException if article not found', async () => {
-      prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
       prisma.article.findFirst.mockResolvedValue(null);
-      await expect(service.getArticleById(1, 1)).rejects.toThrow(
+      await expect(service.getArticleById(1, USER)).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('lets an admin view any article without looking up their role', async () => {
+      prisma.article.findFirst.mockResolvedValue({
+        id: 1,
+        title: 'T',
+        description: '',
+        content: '',
+        authorId: 2,
+        author: { id: 2, name: 'Other' },
+        permissions: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const result = await service.getArticleById(1, {
+        userId: 1,
+        role: 'ADMIN',
+      });
+
+      expect(result.permission).toBe('ADMIN');
+      expect(prisma.article.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 1 } }),
+      );
+      expect(prisma.user.findUnique).not.toHaveBeenCalled();
     });
   });
 
@@ -99,7 +126,7 @@ describe('ArticleService', () => {
 
       const result = await service.createArticle(
         { title: 'Test', description: '', content: '' },
-        { userId: 1, email: 'test@test.com', name: 'Test' },
+        { userId: 1, email: 'test@test.com', name: 'Test', role: 'USER' },
       );
       expect(result.id).toBe(1);
       expect(cacheManager.set).toHaveBeenCalled();
@@ -108,7 +135,6 @@ describe('ArticleService', () => {
 
   describe('updateArticle', () => {
     it('should throw ForbiddenException if not author and no EDIT grant', async () => {
-      prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
       prisma.article.findUnique.mockResolvedValue({
         authorId: 2,
         id: 1,
@@ -119,7 +145,7 @@ describe('ArticleService', () => {
         updatedAt: new Date(),
       });
       prisma.article.findFirst.mockResolvedValue(null);
-      await expect(service.updateArticle(1, {}, 1)).rejects.toThrow(
+      await expect(service.updateArticle(1, {}, USER)).rejects.toThrow(
         ForbiddenException,
       );
     });
@@ -127,7 +153,6 @@ describe('ArticleService', () => {
 
   describe('deleteArticle', () => {
     it('should throw ForbiddenException if not author and no EDIT grant', async () => {
-      prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
       prisma.article.findUnique.mockResolvedValue({
         authorId: 2,
         id: 1,
@@ -138,7 +163,7 @@ describe('ArticleService', () => {
         updatedAt: new Date(),
       });
       prisma.article.findFirst.mockResolvedValue(null);
-      await expect(service.deleteArticle(1, 1)).rejects.toThrow(
+      await expect(service.deleteArticle(1, USER)).rejects.toThrow(
         ForbiddenException,
       );
     });

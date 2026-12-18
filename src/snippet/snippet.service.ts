@@ -17,6 +17,7 @@ import { UpdateSnippetDto } from './dto/update-snippet.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ItemPermission } from 'src/types/item-permission';
+import { AuthUser, isAdmin } from 'src/auth/auth-user';
 
 @Injectable()
 export class SnippetService {
@@ -54,8 +55,9 @@ export class SnippetService {
     page: number = 1,
     limit: number = 10,
     q?: string,
-    userId?: number,
+    user?: AuthUser,
   ): Promise<PaginatedResponseDto<SnippetResponseDTO>> {
+    const userId = user?.userId;
     const cacheKey = await this.getCacheKey(page, limit, q, userId ?? 0);
     const cachedData: PaginatedResponseDto<SnippetResponseDTO> | undefined =
       await this.cacheManager.get(cacheKey);
@@ -70,7 +72,7 @@ export class SnippetService {
     const where: Prisma.SnippetWhereInput = {
       // Users only see snippets they created or that are shared with them;
       // admins see everything
-      ...(userId && (await this.isAdmin(userId))
+      ...(isAdmin(user)
         ? {}
         : {
             OR: [{ creatorId: userId }, { permissions: { some: { userId } } }],
@@ -126,18 +128,10 @@ export class SnippetService {
     return res;
   }
 
-  private async isAdmin(userId?: number): Promise<boolean> {
-    if (!userId) return false;
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { role: true },
-    });
-    return user?.role === 'ADMIN';
-  }
-
   /** Throws unless the user created the snippet, has EDIT access, or is an admin */
-  private async assertCanModify(id: number, userId: number) {
-    if (await this.isAdmin(userId)) return;
+  private async assertCanModify(id: number, user: AuthUser) {
+    if (isAdmin(user)) return;
+    const { userId } = user;
     const snippet = await this.prisma.snippet.findFirst({
       where: {
         id,
@@ -157,9 +151,10 @@ export class SnippetService {
 
   async getSnippetById(
     id: number,
-    userId?: number,
+    user?: AuthUser,
   ): Promise<SnippetResponseDTO> {
-    const admin = await this.isAdmin(userId);
+    const userId = user?.userId;
+    const admin = isAdmin(user);
     const snippet = await this.prisma.snippet.findFirst({
       where: {
         id,
@@ -226,7 +221,7 @@ export class SnippetService {
     return mapSnippetToDTO(newSnippet);
   }
 
-  async deleteSnippet(id: number, userId: number) {
+  async deleteSnippet(id: number, user: AuthUser) {
     const snippet = await this.prisma.snippet.findUnique({
       where: { id },
     });
@@ -235,7 +230,7 @@ export class SnippetService {
       throw new NotFoundException(`Snippet with ID ${id} not found`);
     }
 
-    await this.assertCanModify(id, userId);
+    await this.assertCanModify(id, user);
 
     await this.prisma.snippet.delete({
       where: { id },
@@ -247,7 +242,7 @@ export class SnippetService {
   async updateSnippet(
     id: number,
     updateSnippetDto: UpdateSnippetDto,
-    userId: number,
+    user: AuthUser,
   ): Promise<SnippetResponseDTO> {
     const existingSnippet = await this.prisma.snippet.findUnique({
       where: { id },
@@ -257,7 +252,7 @@ export class SnippetService {
       throw new NotFoundException(`Snippet with ID ${id} not found`);
     }
 
-    await this.assertCanModify(id, userId);
+    await this.assertCanModify(id, user);
 
     const snippet = await this.prisma.$transaction(async (tx) => {
       if (updateSnippetDto.tags) {
