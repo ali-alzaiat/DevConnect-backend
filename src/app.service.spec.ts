@@ -15,4 +15,8 @@ describe('AppService', () => {
   it('should be defined', () => {
     expect(service).toBeDefined();
   });
+
+  it('should return health status', () => {
+    expect(service.getHealth()).toEqual({ status: 'ok' });
+  });
 });

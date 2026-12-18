@@ -8,12 +8,13 @@ import {
   HttpCode,
   Patch,
   ParseIntPipe,
+  Query,
 } from '@nestjs/common';
 import { ProjectService } from './project.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { ProjectResponseDto } from './dto/project-response.dto';
-import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
@@ -36,13 +37,48 @@ export class ProjectController {
     return this.projectService.createProject(createProjectDto, user);
   }
 
-  @Post('list')
+  @Get()
   @HttpCode(200)
   @ApiOperation({ summary: 'Get all projects with pagination' })
-  @ApiBody({ type: ProjectListingFilter })
+  @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
+  @ApiQuery({ name: 'limit', required: false, type: Number, example: 10 })
+  @ApiQuery({
+    name: 'sortBy',
+    required: false,
+    type: String,
+    description: 'Field to sort by',
+    example: 'updatedAt',
+  })
+  @ApiQuery({
+    name: 'sortOrder',
+    required: false,
+    type: String,
+    enum: ['asc', 'desc'],
+    example: 'desc',
+  })
+  @ApiQuery({
+    name: 'searchTerm',
+    required: false,
+    type: String,
+    description: 'Search projects by title or description',
+  })
+  @ApiQuery({
+    name: 'updatedAtFrom',
+    required: false,
+    type: String,
+    format: 'date-time',
+    description: 'Filter projects updated after this date',
+  })
+  @ApiQuery({
+    name: 'updatedAtTo',
+    required: false,
+    type: String,
+    format: 'date-time',
+    description: 'Filter projects updated before this date',
+  })
   @ApiPaginatedResponse(ProjectResponseDto)
   async getAllProjects(
-    @Body() filters: ProjectListingFilter,
+    @Query() filters: ProjectListingFilter,
     @CurrentUser() user: UserEntity,
   ): Promise<PaginatedResponseDto<ProjectResponseDto>> {
     return await this.projectService.getAllProjects(filters, user.userId);
