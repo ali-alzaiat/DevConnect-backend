@@ -26,6 +26,10 @@ import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { ApiPaginatedResponse } from 'src/common/decorators/ApiPaginatedResponse';
 import { UserResponseDTO } from './dto/user-response.dto';
+import {
+  PreferencesResponseDto,
+  UpdatePreferencesDto,
+} from './dto/preferences.dto';
 import { Roles } from 'src/auth/decorator/roles.decorator';
 
 @ApiTags('Users')
@@ -96,6 +100,28 @@ export class UserController {
     @Body() updateUserDto: UpdateUserDto,
   ) {
     return this.userService.update(user.userId, updateUserDto);
+  }
+
+  @Patch('preferences')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Update your own preferences (theme, language)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Preferences saved',
+    type: PreferencesResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Unknown theme or language' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  updatePreferences(
+    @CurrentUser() user: UserEntity,
+    @Body() updatePreferencesDto: UpdatePreferencesDto,
+  ): Promise<PreferencesResponseDto> {
+    return this.userService.updatePreferences(
+      user.userId,
+      updatePreferencesDto,
+    );
   }
 
   @Delete()

@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { PreferencesResponseDto } from './preferences.dto';
 
 export class UserResponseDTO {
   @ApiProperty()
@@ -16,9 +17,6 @@ export class UserResponseDTO {
   @ApiProperty()
   createdAt: Date;
 
-  @ApiProperty()
-  preferences: {
-    theme: string;
-    language: string;
-  } | null;
+  @ApiProperty({ type: PreferencesResponseDto, nullable: true })
+  preferences: PreferencesResponseDto | null;
 }

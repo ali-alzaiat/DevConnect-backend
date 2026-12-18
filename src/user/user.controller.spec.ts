@@ -11,6 +11,7 @@ describe('UserController', () => {
     findByEmail: jest.fn(),
     update: jest.fn(),
     remove: jest.fn(),
+    updatePreferences: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -28,5 +29,24 @@ describe('UserController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  describe('updatePreferences', () => {
+    it('saves the preferences of the signed-in user', async () => {
+      mockUserService.updatePreferences.mockResolvedValue({
+        theme: 'system',
+        language: 'en',
+      });
+
+      const result = await controller.updatePreferences(
+        { userId: 3, email: 'a@b.co' },
+        { theme: 'system' },
+      );
+
+      expect(mockUserService.updatePreferences).toHaveBeenCalledWith(3, {
+        theme: 'system',
+      });
+      expect(result).toEqual({ theme: 'system', language: 'en' });
+    });
   });
 });

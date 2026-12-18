@@ -12,6 +12,9 @@ describe('UserService', () => {
       update: jest.fn(),
       delete: jest.fn(),
     },
+    userPreference: {
+      upsert: jest.fn(),
+    },
   };
 
   beforeEach(async () => {
@@ -30,5 +33,43 @@ describe('UserService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  describe('create', () => {
+    it('gives new accounts the system theme', async () => {
+      mockPrisma.user.create.mockResolvedValue({ id: 1, password: 'hash' });
+
+      await service.create({
+        email: 'a@b.co',
+        password: 'Secret1!',
+        name: 'A',
+      });
+
+      const [[args]] = mockPrisma.user.create.mock.calls as [
+        [{ data: { preferences: unknown } }],
+      ];
+      expect(args.data.preferences).toEqual({
+        create: { theme: 'system', language: 'en' },
+      });
+    });
+  });
+
+  describe('updatePreferences', () => {
+    it('upserts the row so users without preferences get one', async () => {
+      mockPrisma.userPreference.upsert.mockResolvedValue({
+        theme: 'dark',
+        language: 'en',
+      });
+
+      const result = await service.updatePreferences(7, { theme: 'dark' });
+
+      expect(mockPrisma.userPreference.upsert).toHaveBeenCalledWith({
+        where: { userId: 7 },
+        update: { theme: 'dark' },
+        create: { userId: 7, theme: 'dark' },
+        select: { theme: true, language: true },
+      });
+      expect(result).toEqual({ theme: 'dark', language: 'en' });
+    });
   });
 });
