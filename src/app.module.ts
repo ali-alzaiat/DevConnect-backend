@@ -50,7 +50,11 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
       global: true,
       useFactory: (configService: ConfigService) => ({
         secret: configService.get<string>('JWT_SECRET') || 'secretKey',
-        signOptions: { expiresIn: '1h' },
+        // Short-lived: the frontend renews it with the refresh token cookie
+        signOptions: {
+          expiresIn: (configService.get<string>('JWT_ACCESS_TTL') ??
+            '15m') as `${number}m`,
+        },
       }),
       inject: [ConfigService],
     }),

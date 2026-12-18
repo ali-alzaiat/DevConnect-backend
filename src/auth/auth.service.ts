@@ -18,6 +18,11 @@ import { MailService } from 'src/common/mail/mail.service';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { MessageResponseDto } from './dto/message-response.dto';
+import {
+  IssuedRefreshToken,
+  INVALID_REFRESH_TOKEN_MESSAGE,
+  RefreshTokenService,
+} from './refresh-token.service';
 
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 
@@ -26,6 +31,12 @@ export const FORGOT_PASSWORD_MESSAGE =
 export const RESET_PASSWORD_MESSAGE = 'Your password has been reset.';
 const INVALID_RESET_TOKEN_MESSAGE =
   'This password reset link is invalid or has expired.';
+
+/** What a sign-in or refresh hands back: the body and the cookie's token. */
+export interface AuthSession {
+  response: LoginResponseDto;
+  refreshToken: IssuedRefreshToken;
+}
 
 const hashToken = (token: string) =>
   createHash('sha256').update(token).digest('hex');
@@ -40,6 +51,7 @@ export class AuthService {
     private prisma: PrismaService,
     private mailService: MailService,
     private configService: ConfigService,
+    private refreshTokenService: RefreshTokenService,
   ) {}
 
   async signup(dto: SignupDto) {
@@ -49,7 +61,7 @@ export class AuthService {
     return user;
   }
 
-  async login(dto: LoginDto): Promise<LoginResponseDto> {
+  async login(dto: LoginDto): Promise<AuthSession> {
     let user: User;
     try {
       user = await this.userService.findByEmailWithPassword(dto.email);
@@ -66,9 +78,35 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    // Generate JWT Token
-    const payload = { sub: user.id, email: user.email };
+    const refreshToken = await this.refreshTokenService.issue(user.id);
     this.logger.log('logged in successfully', dto.email);
+    return { response: this.createLoginResponse(user), refreshToken };
+  }
+
+  /**
+   * Exchanges the refresh token from the cookie for a new access token and a
+   * new refresh token (rotation).
+   */
+  async refresh(rawRefreshToken: string | undefined): Promise<AuthSession> {
+    const { userId, ...refreshToken } =
+      await this.refreshTokenService.rotate(rawRefreshToken);
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, name: true },
+    });
+    if (!user) throw new UnauthorizedException(INVALID_REFRESH_TOKEN_MESSAGE);
+    return { response: this.createLoginResponse(user), refreshToken };
+  }
+
+  /** Revokes the session behind the refresh token, if there is one. */
+  async logout(rawRefreshToken: string | undefined): Promise<void> {
+    await this.refreshTokenService.revoke(rawRefreshToken);
+  }
+
+  private createLoginResponse(
+    user: Pick<User, 'id' | 'email' | 'name'>,
+  ): LoginResponseDto {
+    const payload = { sub: user.id, email: user.email };
     return {
       token: this.jwtService.sign(payload),
       user: { id: user.id, email: user.email, name: user.name },
@@ -140,6 +178,8 @@ export class AuthService {
         where: { userId: resetToken.userId },
       }),
     ]);
+    // Whoever knew the old password may still be signed in somewhere.
+    await this.refreshTokenService.revokeAllForUser(resetToken.userId);
 
     this.logger.log(`password reset for user ${resetToken.userId}`);
     return { message: RESET_PASSWORD_MESSAGE };

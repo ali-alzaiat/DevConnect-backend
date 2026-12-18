@@ -39,10 +39,31 @@ model User {
   tasks       Task[]
 
   passwordResetTokens PasswordResetToken[]
+  refreshTokens       RefreshToken[]
 }
 
 // Single-use password reset tokens. Only a SHA-256 hash of the token is stored,
 // so a database leak cannot be used to reset passwords.
+// Long-lived refresh tokens, sent to the browser in an httpOnly cookie.
+// Only a SHA-256 hash is stored. Every refresh swaps the token for a new one
+// in the same family; if an already swapped token comes back later, the whole
+// family is revoked because the token was probably stolen.
+model RefreshToken {
+  id        Int       @id @default(autoincrement())
+  tokenHash String    @unique @db.VarChar(64)
+  familyId  String    @db.VarChar(36)
+  expiresAt DateTime
+  rotatedAt DateTime?
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+}
+
 model PasswordResetToken {
   id        Int       @id @default(autoincrement())
   tokenHash String    @unique @db.VarChar(64)
