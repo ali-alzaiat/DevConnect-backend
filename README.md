@@ -92,7 +92,15 @@ THROTTLE_LIMIT=120         # requests per window per client IP, all routes
 AUTH_THROTTLE_LIMIT=10     # login, signup, forgot/reset password per window
 # Optional: set when behind a reverse proxy so the real client IP is used
 # TRUST_PROXY=1
+
+# Optional: AI helpers (summarize, explain, suggest tasks/tags). Off when unset.
+ANTHROPIC_API_KEY=""
+# AI_MODEL=claude-opus-5-5
+# AI_USER_MINUTE_LIMIT=5     # AI calls per user per minute
+# AI_USER_DAILY_LIMIT=50     # AI calls per user per UTC day
 ```
+
+> AI answers are cached per content version for 30 days; a cached answer does not count against the user's AI limit. Without `ANTHROPIC_API_KEY` the AI endpoints return `503`.
 
 > Requests over a limit get `429 Too Many Requests` with a `Retry-After` header. Counters live in memory on each server. Responses are gzip-compressed and carry Helmet security headers.
 
