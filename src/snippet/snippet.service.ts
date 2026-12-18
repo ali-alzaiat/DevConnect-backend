@@ -82,6 +82,7 @@ export class SnippetService {
                 OR: [
                   { name: { contains: q } },
                   { description: { contains: q } },
+                  { language: { equals: q } },
                   { tags: { some: { name: { contains: q } } } },
                 ],
               },
@@ -205,6 +206,7 @@ export class SnippetService {
       data: {
         name: snippet.name,
         code: snippet.code,
+        language: snippet.language ?? null,
         description: snippet.description,
         creator: { connect: { id: user.userId } },
         tags: {
@@ -276,6 +278,7 @@ export class SnippetService {
         data: {
           name: updateSnippetDto.name,
           code: updateSnippetDto.code,
+          language: updateSnippetDto.language,
           description: updateSnippetDto.description,
 
           // We conditionally add the 'tags' object only if it exists in the DTO

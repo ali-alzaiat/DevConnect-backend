@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { SNIPPET_LANGUAGES } from '../snippet-languages';
 import {
   IsArray,
   IsIn,
@@ -24,6 +25,16 @@ export default class SnippetResponseDTO {
   @IsString()
   @ApiProperty()
   code: string;
+
+  @IsIn(SNIPPET_LANGUAGES)
+  @IsOptional()
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    enum: SNIPPET_LANGUAGES,
+    enumName: 'SnippetLanguage',
+  })
+  language?: string | null;
 
   @IsString()
   @ApiProperty({ type: String, required: false })
