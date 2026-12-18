@@ -38,4 +38,23 @@ describe('CreateTaskDto', () => {
     const errors = await validate(toDto({ ...valid, dueDate: undefined }));
     expect(errors.map((e) => e.property)).toEqual(['dueDate']);
   });
+
+  it('accepts a type and an assignee, or no assignee', async () => {
+    expect(
+      await validate(toDto({ ...valid, type: 'BUG', assigneeId: 5 })),
+    ).toHaveLength(0);
+    expect(await validate(toDto({ ...valid, assigneeId: null }))).toHaveLength(
+      0,
+    );
+  });
+
+  it('rejects an unknown type and a non-numeric assignee', async () => {
+    const errors = await validate(
+      toDto({ ...valid, type: 'EPIC', assigneeId: 'mona' }),
+    );
+    expect(errors.map((e) => e.property).sort()).toEqual([
+      'assigneeId',
+      'type',
+    ]);
+  });
 });

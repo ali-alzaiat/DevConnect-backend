@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TaskStatus } from '@prisma/client';
+import { Priority, TaskStatus, TaskType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsDate,
@@ -13,6 +13,15 @@ export enum TaskStatusEnum {
   TO_DO = 'TO_DO',
   IN_PROGRESS = 'IN_PROGRESS',
   DONE = 'DONE',
+}
+
+/** The project member a task is assigned to */
+export class TaskAssignee {
+  @ApiProperty()
+  id: number;
+
+  @ApiProperty()
+  name: string;
 }
 
 export class Task {
@@ -38,4 +47,23 @@ export class Task {
   @ApiProperty()
   @IsEnum(TaskStatus)
   status: TaskStatusEnum;
+
+  @IsEnum(Priority)
+  @IsOptional()
+  @ApiProperty({ enum: Priority, enumName: 'Priority', required: false })
+  priority?: Priority;
+
+  @IsEnum(TaskType)
+  @IsOptional()
+  @ApiProperty({ enum: TaskType, enumName: 'TaskType', required: false })
+  type?: TaskType;
+
+  /** Who the task is assigned to, or null when nobody is (set via assigneeId) */
+  @IsOptional()
+  @ApiProperty({
+    type: TaskAssignee,
+    nullable: true,
+    required: false,
+  })
+  assignee?: TaskAssignee | null;
 }

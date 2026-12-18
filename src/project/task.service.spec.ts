@@ -1,7 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { TaskService } from './task.service';
 import { ProjectService } from './project.service';
+import { ProjectMemberService } from './project-member.service';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 
 describe('TaskService', () => {
@@ -20,6 +25,9 @@ describe('TaskService', () => {
     assertCanModify: jest.fn(),
     invalidateProjectsCache: jest.fn(),
   };
+  const mockMemberService = {
+    isMember: jest.fn(),
+  };
 
   const dto = {
     title: 'Write the release notes',
@@ -35,6 +43,7 @@ describe('TaskService', () => {
         TaskService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: ProjectService, useValue: mockProjectService },
+        { provide: ProjectMemberService, useValue: mockMemberService },
       ],
     }).compile();
 
@@ -53,6 +62,9 @@ describe('TaskService', () => {
         dueDate: dto.dueDate,
         status: 'IN_PROGRESS',
         priority: 'HIGH',
+        type: 'FEATURE',
+        assigneeId: null,
+        assignee: null,
         projectId: 7,
       },
       { id: 7 },
@@ -68,9 +80,12 @@ describe('TaskService', () => {
         dueDate: dto.dueDate,
         status: 'IN_PROGRESS',
         priority: 'HIGH',
+        type: undefined,
         project: { connect: { id: 7 } },
       },
+      include: { assignee: { select: { id: true, name: true } } },
     });
+    expect(mockMemberService.isMember).not.toHaveBeenCalled();
     expect(mockPrisma.$transaction).toHaveBeenCalledWith([
       'create-op',
       'update-op',
@@ -82,7 +97,58 @@ describe('TaskService', () => {
       description: undefined,
       dueDate: dto.dueDate,
       status: 'IN_PROGRESS',
+      priority: 'HIGH',
+      type: 'FEATURE',
+      assignee: null,
     });
+  });
+
+  it('saves the type and assignee when the assignee is a project member', async () => {
+    mockPrisma.project.findUnique.mockResolvedValue({ id: 7 });
+    mockMemberService.isMember.mockResolvedValue(true);
+    mockPrisma.$transaction.mockResolvedValue([
+      {
+        id: 43,
+        title: dto.title,
+        description: null,
+        dueDate: dto.dueDate,
+        status: 'IN_PROGRESS',
+        priority: 'HIGH',
+        type: 'BUG',
+        assigneeId: 5,
+        assignee: { id: 5, name: 'Mona' },
+        projectId: 7,
+      },
+      { id: 7 },
+    ]);
+
+    const result = await service.createTask(
+      7,
+      { ...dto, type: 'BUG', assigneeId: 5 },
+      3,
+    );
+
+    expect(mockMemberService.isMember).toHaveBeenCalledWith(7, 5);
+    expect(mockPrisma.task.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          type: 'BUG',
+          assignee: { connect: { id: 5 } },
+        }) as unknown,
+      }),
+    );
+    expect(result.type).toBe('BUG');
+    expect(result.assignee).toEqual({ id: 5, name: 'Mona' });
+  });
+
+  it('rejects an assignee who is not a project member', async () => {
+    mockPrisma.project.findUnique.mockResolvedValue({ id: 7 });
+    mockMemberService.isMember.mockResolvedValue(false);
+
+    await expect(
+      service.createTask(7, { ...dto, assigneeId: 99 }, 3),
+    ).rejects.toThrow(BadRequestException);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('throws NotFoundException when the project does not exist', async () => {
