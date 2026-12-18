@@ -8,6 +8,8 @@ describe('AuthController', () => {
   const mockAuthService = {
     login: jest.fn(),
     signup: jest.fn(),
+    forgotPassword: jest.fn(),
+    resetPassword: jest.fn(),
   };
   const mockUserService = {
     findById: jest.fn(),
@@ -31,5 +33,26 @@ describe('AuthController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  it('forwards forgot-password requests to the service', async () => {
+    mockAuthService.forgotPassword.mockResolvedValue({ message: 'ok' });
+
+    await expect(
+      controller.forgotPassword({ email: 'test@test.com' }),
+    ).resolves.toEqual({ message: 'ok' });
+    expect(mockAuthService.forgotPassword).toHaveBeenCalledWith({
+      email: 'test@test.com',
+    });
+  });
+
+  it('forwards reset-password requests to the service', async () => {
+    const dto = { token: 'abc', password: 'NewPassword1!' };
+    mockAuthService.resetPassword.mockResolvedValue({ message: 'done' });
+
+    await expect(controller.resetPassword(dto)).resolves.toEqual({
+      message: 'done',
+    });
+    expect(mockAuthService.resetPassword).toHaveBeenCalledWith(dto);
   });
 });
