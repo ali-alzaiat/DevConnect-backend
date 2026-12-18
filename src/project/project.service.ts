@@ -11,7 +11,12 @@ import { UpdateProjectDto } from './dto/update-project.dto';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
-import { mapProjectToDTO } from './project.utils';
+import {
+  countTasks,
+  mapProjectToDTO,
+  mapProjectToListItem,
+} from './project.utils';
+import { ProjectListItemDto } from './dto/project-list-item.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ProjectResponseDto } from './dto/project-response.dto';
@@ -33,7 +38,8 @@ export class ProjectService {
     userId: number,
   ): Promise<string> {
     const version = await this.getProjectCacheVersion();
-    return `projects_v${version}_u${userId}_${JSON.stringify(filters)}`;
+    // "list" in the key keeps entries cached in the old full shape from being served
+    return `projects_list_v${version}_u${userId}_${JSON.stringify(filters)}`;
   }
 
   // Helper to get the current version
@@ -90,7 +96,7 @@ export class ProjectService {
   async getAllProjects(
     filters: ProjectListingFilter,
     userId: number,
-  ): Promise<PaginatedResponseDto<ProjectResponseDto>> {
+  ): Promise<PaginatedResponseDto<ProjectListItemDto>> {
     const {
       page = 1,
       limit = 10,
@@ -99,7 +105,7 @@ export class ProjectService {
       searchTerm,
     } = filters;
     const cacheKey = await this.getCacheKey(filters, userId);
-    const cachedData: PaginatedResponseDto<ProjectResponseDto> | undefined =
+    const cachedData: PaginatedResponseDto<ProjectListItemDto> | undefined =
       await this.cacheManager.get(cacheKey);
 
     if (cachedData) {
@@ -135,18 +141,36 @@ export class ProjectService {
         take: limit,
         orderBy: { [sortBy]: sortOrder },
         where,
-        include: {
-          tasks: true,
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          createdAt: true,
+          updatedAt: true,
           owner: { select: { id: true, name: true } },
         },
       }),
       this.prisma.project.count({ where }),
     ]);
 
-    const data = projects.map(mapProjectToDTO);
+    // Cards only show how many tasks sit in each column, so count them in
+    // one grouped query instead of loading every task of every project
+    const taskGroups = projects.length
+      ? await this.prisma.task.groupBy({
+          by: ['projectId', 'status'],
+          where: { projectId: { in: projects.map((p) => p.id) } },
+          _count: { _all: true },
+        })
+      : [];
+    const data = projects.map((project) =>
+      mapProjectToListItem(
+        project,
+        countTasks(taskGroups.filter((g) => g.projectId === project.id)),
+      ),
+    );
     const totalPages = Math.ceil(total / limit);
 
-    const res: PaginatedResponseDto<ProjectResponseDto> = {
+    const res: PaginatedResponseDto<ProjectListItemDto> = {
       data,
       meta: {
         page,

@@ -70,6 +70,34 @@ describe('ArticleService', () => {
     });
   });
 
+  describe('getAllArticles (list shape)', () => {
+    it('returns an excerpt and reading time instead of the content', async () => {
+      cacheManager.get.mockResolvedValue(undefined);
+      prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      const now = new Date();
+      prisma.article.findMany.mockResolvedValue([
+        {
+          id: 1,
+          title: 'Long read',
+          description: null,
+          content: '# Heading\n\n' + 'word '.repeat(1000),
+          createdAt: now,
+          updatedAt: now,
+          author: { id: 1, name: 'Ali' },
+        },
+      ]);
+      prisma.article.count.mockResolvedValue(1);
+
+      const result = await service.getAllArticles(1, 10, undefined, 1);
+      const item = result.data[0];
+
+      expect(item).not.toHaveProperty('content');
+      expect(item.excerpt.length).toBeLessThanOrEqual(201);
+      expect(item.excerpt.startsWith('Heading word')).toBe(true);
+      expect(item.readingMinutes).toBe(5);
+    });
+  });
+
   describe('getArticleById', () => {
     it('should throw NotFoundException if article not found', async () => {
       prisma.user.findUnique.mockResolvedValue({ role: 'USER' });

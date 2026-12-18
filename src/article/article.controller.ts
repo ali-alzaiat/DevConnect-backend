@@ -18,6 +18,7 @@ import { updateArticleDto } from './dto/update-article.dto';
 import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
+import ArticleListItemDto from './dto/article-list-item.dto';
 import { ApiPaginatedResponse } from 'src/common/decorators/ApiPaginatedResponse';
 
 @ApiTags('Articles')
@@ -36,13 +37,13 @@ export class ArticleController {
     type: String,
     description: 'Search articles by title or description',
   })
-  @ApiPaginatedResponse(ArticleResponseDto)
+  @ApiPaginatedResponse(ArticleListItemDto)
   async getAllArticles(
     @Query('page') page: number = 1,
     @Query('limit') limit: number = 10,
     @CurrentUser() user: UserEntity,
     @Query('q') q?: string,
-  ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
+  ): Promise<PaginatedResponseDto<ArticleListItemDto>> {
     return await this.articleService.getAllArticles(
       page,
       limit,

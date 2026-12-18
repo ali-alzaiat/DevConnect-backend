@@ -45,6 +45,37 @@ describe('SnippetService', () => {
     expect(service).toBeDefined();
   });
 
+  describe('getAllSnippets', () => {
+    it('returns a code preview instead of the whole code', async () => {
+      mockCacheManager.get.mockResolvedValue(undefined);
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      const code = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n');
+      const now = new Date();
+      mockPrisma.snippet.findMany.mockResolvedValue([
+        {
+          id: 1,
+          name: 'Many lines',
+          description: null,
+          code: '```ts\n' + code + '\n```',
+          createdAt: now,
+          updatedAt: now,
+          tags: [{ name: 'util' }],
+        },
+      ]);
+      mockPrisma.snippet.count.mockResolvedValue(1);
+
+      const result = await service.getAllSnippets(1, 10, undefined, 1);
+      const item = result.data[0];
+
+      expect(item).not.toHaveProperty('code');
+      expect(item.codePreview.split('\n')).toHaveLength(8);
+      expect(item.codePreview.startsWith('line 0')).toBe(true);
+      expect(item.language).toBe('ts');
+      expect(item.lineCount).toBe(42);
+      expect(item.tags).toEqual(['util']);
+    });
+  });
+
   describe('getSnippetById', () => {
     it('should throw NotFoundException if snippet not found', async () => {
       mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });

@@ -11,7 +11,8 @@ import { PrismaService } from 'src/common/prisma/prisma.service';
 import { Cache } from 'cache-manager';
 import { PermissionLevel, Prisma } from '@prisma/client';
 import SnippetResponseDTO from './dto/snippet-response.dto';
-import { mapSnippetToDTO } from './snippet.util';
+import { mapSnippetToDTO, mapSnippetToListItem } from './snippet.util';
+import SnippetListItemDto from './dto/snippet-list-item.dto';
 import CreateSnippetDTO from './dto/create-snippet.dto';
 import { UpdateSnippetDto } from './dto/update-snippet.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
@@ -47,7 +48,8 @@ export class SnippetService {
     userId: number,
   ) {
     const version = await this.getSnippetCacheVersion();
-    return `snippets_version_${version}_u${userId}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    // "list" in the key keeps entries cached in the old full shape from being served
+    return `snippets_list_version_${version}_u${userId}_page_${page}_limit_${limit}_q_${q ?? ''}`;
   }
 
   async getAllSnippets(
@@ -55,9 +57,9 @@ export class SnippetService {
     limit: number = 10,
     q?: string,
     userId?: number,
-  ): Promise<PaginatedResponseDto<SnippetResponseDTO>> {
+  ): Promise<PaginatedResponseDto<SnippetListItemDto>> {
     const cacheKey = await this.getCacheKey(page, limit, q, userId ?? 0);
-    const cachedData: PaginatedResponseDto<SnippetResponseDTO> | undefined =
+    const cachedData: PaginatedResponseDto<SnippetListItemDto> | undefined =
       await this.cacheManager.get(cacheKey);
 
     if (cachedData) {
@@ -96,20 +98,25 @@ export class SnippetService {
         take: limit,
         orderBy: { createdAt: Prisma.SortOrder.desc },
         where,
-        include: {
-          creator: {
-            select: { id: true, name: true },
-          },
-          tags: true,
+        // code is read only to build the preview; the response carries the
+        // first lines, not the whole file
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          code: true,
+          createdAt: true,
+          updatedAt: true,
+          tags: { select: { name: true } },
         },
       }),
       this.prisma.snippet.count({ where }),
     ]);
 
-    const data = snippets.map(mapSnippetToDTO);
+    const data = snippets.map(mapSnippetToListItem);
     const totalPages = Math.ceil(total / limit);
 
-    const res: PaginatedResponseDto<SnippetResponseDTO> = {
+    const res: PaginatedResponseDto<SnippetListItemDto> = {
       data,
       meta: {
         page,
