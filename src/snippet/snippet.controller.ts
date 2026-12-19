@@ -87,6 +87,22 @@ export class SnippetController {
     return this.snippetService.createSnippet(body, user);
   }
 
+  @Post(':id/fork')
+  @HttpCode(201)
+  @ApiOperation({
+    summary: 'Fork a snippet',
+    description:
+      'Copies a snippet you can open into a new private snippet you own, linked back to the original',
+  })
+  @ApiResponse({ status: 201, type: SnippetResponseDTO })
+  @ApiResponse({ status: 404, description: 'Snippet not found' })
+  forkSnippet(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: UserEntity,
+  ): Promise<SnippetResponseDTO> {
+    return this.snippetService.forkSnippet(id, user.userId);
+  }
+
   @Patch(':id')
   @HttpCode(200)
   @ApiOperation({ summary: 'Update a snippet' })

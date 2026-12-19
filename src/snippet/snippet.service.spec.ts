@@ -50,6 +50,159 @@ describe('SnippetService', () => {
     expect(service).toBeDefined();
   });
 
+  describe('forkSnippet', () => {
+    const source = {
+      id: 7,
+      name: 'debounce',
+      description: 'Wait for a pause',
+      code: 'const debounce = () => {}',
+      visibility: Visibility.PUBLIC,
+      creatorId: 2,
+      creator: { name: 'Sara' },
+      tags: [{ id: 11 }, { id: 12 }],
+    };
+
+    it('copies a snippet the user can open into a private snippet they own', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.snippet.findFirst.mockResolvedValue(source);
+      mockPrisma.snippet.create.mockResolvedValue({
+        ...source,
+        id: 20,
+        creatorId: 1,
+        visibility: Visibility.PRIVATE,
+        forkedFromId: 7,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        tags: [
+          { id: 11, name: 'js' },
+          { id: 12, name: 'utils' },
+        ],
+        creator: { id: 1, name: 'Ali' },
+        _count: { forks: 0 },
+      });
+
+      const fork = await service.forkSnippet(7, 1);
+
+      const createArgs = (
+        mockPrisma.snippet.create.mock.calls[0] as [
+          { data: Record<string, unknown> },
+        ]
+      )[0];
+      expect(createArgs.data).toMatchObject({
+        name: 'debounce',
+        description: 'Wait for a pause',
+        code: 'const debounce = () => {}',
+        visibility: Visibility.PRIVATE,
+        creator: { connect: { id: 1 } },
+        forkedFrom: { connect: { id: 7 } },
+        tags: { connect: [{ id: 11 }, { id: 12 }] },
+      });
+      expect(fork).toMatchObject({
+        id: 20,
+        permission: 'OWNER',
+        visibility: Visibility.PRIVATE,
+        forkCount: 0,
+        tags: ['js', 'utils'],
+        forkedFrom: { id: 7, name: 'debounce', creatorName: 'Sara' },
+      });
+      // Cached lists hold the original's old fork count
+      expect(mockCacheManager.set).toHaveBeenCalledWith(
+        'snippet_version',
+        expect.any(Number),
+        0,
+      );
+    });
+
+    it('only forks snippets the user could open', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.snippet.findFirst.mockResolvedValue(source);
+      mockPrisma.snippet.create.mockResolvedValue({
+        ...source,
+        tags: [],
+        creator: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await service.forkSnippet(7, 1);
+      expect(whereOf(mockPrisma.snippet.findFirst).OR).toEqual([
+        { creatorId: 1 },
+        { permissions: { some: { userId: 1 } } },
+        { visibility: { in: [Visibility.PUBLIC, Visibility.UNLISTED] } },
+      ]);
+    });
+
+    it('throws NotFoundException for a snippet the user cannot open', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.snippet.findFirst.mockResolvedValue(null);
+      await expect(service.forkSnippet(7, 1)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockPrisma.snippet.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getSnippetById forks', () => {
+    const fork = (forkedFrom: unknown) => ({
+      id: 20,
+      name: 'debounce',
+      code: 'x',
+      description: null,
+      visibility: Visibility.PRIVATE,
+      creatorId: 1,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      tags: [],
+      creator: { id: 1, name: 'Ali' },
+      permissions: [],
+      _count: { forks: 3 },
+      forkedFrom,
+    });
+
+    it('returns the fork count and a link to an original the user can open', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.snippet.findFirst.mockResolvedValue(
+        fork({
+          id: 7,
+          name: 'debounce',
+          visibility: Visibility.UNLISTED,
+          creatorId: 2,
+          creator: { name: 'Sara' },
+          permissions: [],
+        }),
+      );
+      const snippet = await service.getSnippetById(20, 1);
+      expect(snippet.forkCount).toBe(3);
+      expect(snippet.forkedFrom).toEqual({
+        id: 7,
+        name: 'debounce',
+        creatorName: 'Sara',
+      });
+    });
+
+    it('hides the link once the original is private to someone else', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.snippet.findFirst.mockResolvedValue(
+        fork({
+          id: 7,
+          name: 'secret plan',
+          visibility: Visibility.PRIVATE,
+          creatorId: 2,
+          creator: { name: 'Sara' },
+          permissions: [],
+        }),
+      );
+      const snippet = await service.getSnippetById(20, 1);
+      expect(snippet.forkedFrom).toBeNull();
+    });
+
+    it('returns no link for a snippet that is not a fork', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.snippet.findFirst.mockResolvedValue(fork(null));
+      const snippet = await service.getSnippetById(20, 1);
+      expect(snippet.forkedFrom).toBeNull();
+    });
+  });
+
   describe('getSnippetById', () => {
     it('should throw NotFoundException if snippet not found', async () => {
       mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });

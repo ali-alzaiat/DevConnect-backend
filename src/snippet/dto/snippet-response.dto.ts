@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Visibility } from '@prisma/client';
+import { Type } from 'class-transformer';
 import {
   IsArray,
   IsEnum,
@@ -8,7 +9,9 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  ValidateNested,
 } from 'class-validator';
+import SnippetForkSourceDTO from './snippet-fork-source.dto';
 
 export default class SnippetResponseDTO {
   @IsNumber()
@@ -43,6 +46,22 @@ export default class SnippetResponseDTO {
   @IsEnum(Visibility)
   @ApiProperty({ enum: Visibility, enumName: 'Visibility' })
   visibility: Visibility;
+
+  @IsNumber()
+  @ApiProperty({ description: 'How many snippets were forked from this one' })
+  forkCount: number;
+
+  @ValidateNested()
+  @Type(() => SnippetForkSourceDTO)
+  @IsOptional()
+  @ApiProperty({
+    type: SnippetForkSourceDTO,
+    required: false,
+    nullable: true,
+    description:
+      'The snippet this one was forked from. Only sent on the detail endpoint, and only when the caller can still open the original',
+  })
+  forkedFrom?: SnippetForkSourceDTO | null;
 
   @IsIn(['ADMIN', 'OWNER', 'EDIT', 'SHARE', 'VIEW'])
   @ApiProperty({

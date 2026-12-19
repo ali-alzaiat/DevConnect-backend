@@ -159,8 +159,14 @@ model Snippet {
   // Who can find and open it; permission rows still grant access to private items
   visibility Visibility @default(PRIVATE)
 
+  // The snippet this one was forked from; set to null if the original is deleted
+  forkedFromId Int?
+  forkedFrom   Snippet?  @relation("SnippetForks", fields: [forkedFromId], references: [id], onDelete: SetNull)
+  forks        Snippet[] @relation("SnippetForks")
+
   // Serves list queries that pull in everyone's public items
   @@index([visibility, createdAt])
+  @@index([forkedFromId])
 }
 
 model Tag {
