@@ -22,6 +22,13 @@ import {
   detailAccessFilter,
   listAccessFilter,
 } from 'src/common/visibility/visibility';
+import { connectOrCreateTags, normalizeTag } from 'src/common/tags/tags';
+
+/** Relations every article response needs */
+const ARTICLE_INCLUDE = {
+  author: { select: { id: true, name: true } },
+  tags: { select: { name: true }, orderBy: { name: 'asc' } },
+} satisfies Prisma.ArticleInclude;
 
 @Injectable()
 export class ArticleService {
@@ -42,9 +49,10 @@ export class ArticleService {
     q: string | undefined,
     userId: number | undefined,
     scope: ListScope,
+    tag?: string,
   ) {
     const version = await this.getArticleVersion();
-    return `articles_v_${version}_u${userId ?? 0}_${scope}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    return `articles_v_${version}_u${userId ?? 0}_${scope}_page_${page}_limit_${limit}_q_${q ?? ''}_tag_${tag ?? ''}`;
   }
 
   private async incrementArticleVersion() {
@@ -62,8 +70,17 @@ export class ArticleService {
     q?: string,
     userId?: number,
     scope: ListScope = ListScope.ALL,
+    tag?: string,
   ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
-    const cacheKey = await this.getCacheKey(page, limit, q, userId, scope);
+    const tagName = tag ? normalizeTag(tag) : undefined;
+    const cacheKey = await this.getCacheKey(
+      page,
+      limit,
+      q,
+      userId,
+      scope,
+      tagName,
+    );
     const cachedData: PaginatedResponseDto<ArticleResponseDto> | undefined =
       await this.cacheManager.get(cacheKey);
 
@@ -82,9 +99,9 @@ export class ArticleService {
         scope,
         await this.isAdmin(userId),
       ),
-      ...(q
-        ? {
-            AND: [
+      AND: [
+        ...(q
+          ? [
               {
                 OR: [
                   { title: { contains: q } },
@@ -92,9 +109,10 @@ export class ArticleService {
                   { content: { contains: q } },
                 ],
               },
-            ],
-          }
-        : {}),
+            ]
+          : []),
+        ...(tagName ? [{ tags: { some: { name: tagName } } }] : []),
+      ],
     };
 
     const [articles, total] = await Promise.all([
@@ -103,11 +121,7 @@ export class ArticleService {
         take: limit,
         orderBy: { createdAt: Prisma.SortOrder.desc },
         where,
-        include: {
-          author: {
-            select: { id: true, name: true },
-          },
-        },
+        include: ARTICLE_INCLUDE,
       }),
       this.prisma.article.count({ where }),
     ]);
@@ -191,9 +205,7 @@ export class ArticleService {
         ),
       },
       include: {
-        author: {
-          select: { id: true, name: true },
-        },
+        ...ARTICLE_INCLUDE,
         permissions: { where: { userId: userId ?? -1 } },
       },
     });
@@ -226,12 +238,11 @@ export class ArticleService {
         content: article.content,
         visibility: article.visibility,
         author: { connect: { id: user.userId } },
+        ...(article.tags && {
+          tags: { connectOrCreate: connectOrCreateTags(article.tags) },
+        }),
       },
-      include: {
-        author: {
-          select: { id: true, name: true },
-        },
-      },
+      include: ARTICLE_INCLUDE,
     });
 
     this.logger.log(
@@ -264,10 +275,17 @@ export class ArticleService {
       await this.assertCanChangeVisibility(article.authorId, userId);
     }
 
+    const { tags, ...fields } = updateArticleDto;
     const updatedArticle = await this.prisma.article.update({
       where: { id: articleId },
-      data: updateArticleDto,
-      include: { author: { select: { id: true, name: true } } },
+      data: {
+        ...fields,
+        // A tags list replaces the article's tags; leaving it out keeps them
+        ...(tags && {
+          tags: { set: [], connectOrCreate: connectOrCreateTags(tags) },
+        }),
+      },
+      include: ARTICLE_INCLUDE,
     });
     this.logger.log(`Updated article with ID ${articleId}`);
     await this.invalidateArticlesCache();

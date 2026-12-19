@@ -46,6 +46,12 @@ export class ArticleController {
     description:
       'all (default): yours, shared with you and everyone public. mine: yours and shared with you only',
   })
+  @ApiQuery({
+    name: 'tag',
+    required: false,
+    type: String,
+    description: 'Only articles with this tag',
+  })
   @ApiPaginatedResponse(ArticleResponseDto)
   async getAllArticles(
     @Query('page') page: number = 1,
@@ -54,6 +60,7 @@ export class ArticleController {
     @Query('q') q?: string,
     @Query('scope', new ParseEnumPipe(ListScope, { optional: true }))
     scope?: ListScope,
+    @Query('tag') tag?: string,
   ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
     return await this.articleService.getAllArticles(
       page,
@@ -61,6 +68,7 @@ export class ArticleController {
       q,
       user.userId,
       scope,
+      tag,
     );
   }
 

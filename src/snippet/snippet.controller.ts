@@ -46,6 +46,12 @@ export class SnippetController {
     description:
       'all (default): yours, shared with you and everyone public. mine: yours and shared with you only',
   })
+  @ApiQuery({
+    name: 'tag',
+    required: false,
+    type: String,
+    description: 'Only snippets with this tag',
+  })
   @ApiPaginatedResponse(SnippetResponseDTO)
   async getAllSnippets(
     @Query('page') page: number = 1,
@@ -54,6 +60,7 @@ export class SnippetController {
     @Query('q') q?: string,
     @Query('scope', new ParseEnumPipe(ListScope, { optional: true }))
     scope?: ListScope,
+    @Query('tag') tag?: string,
   ): Promise<PaginatedResponseDto<SnippetResponseDTO>> {
     return await this.snippetService.getAllSnippets(
       page,
@@ -61,6 +68,7 @@ export class SnippetController {
       q,
       user.userId,
       scope,
+      tag,
     );
   }
 

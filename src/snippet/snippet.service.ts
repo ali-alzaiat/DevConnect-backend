@@ -22,6 +22,7 @@ import {
   detailAccessFilter,
   listAccessFilter,
 } from 'src/common/visibility/visibility';
+import { connectOrCreateTags, normalizeTag } from 'src/common/tags/tags';
 
 @Injectable()
 export class SnippetService {
@@ -51,9 +52,10 @@ export class SnippetService {
     q: string | undefined,
     userId: number,
     scope: ListScope,
+    tag?: string,
   ) {
     const version = await this.getSnippetCacheVersion();
-    return `snippets_version_${version}_u${userId}_${scope}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    return `snippets_version_${version}_u${userId}_${scope}_page_${page}_limit_${limit}_q_${q ?? ''}_tag_${tag ?? ''}`;
   }
 
   async getAllSnippets(
@@ -62,8 +64,17 @@ export class SnippetService {
     q?: string,
     userId?: number,
     scope: ListScope = ListScope.ALL,
+    tag?: string,
   ): Promise<PaginatedResponseDto<SnippetResponseDTO>> {
-    const cacheKey = await this.getCacheKey(page, limit, q, userId ?? 0, scope);
+    const tagName = tag ? normalizeTag(tag) : undefined;
+    const cacheKey = await this.getCacheKey(
+      page,
+      limit,
+      q,
+      userId ?? 0,
+      scope,
+      tagName,
+    );
     const cachedData: PaginatedResponseDto<SnippetResponseDTO> | undefined =
       await this.cacheManager.get(cacheKey);
 
@@ -82,9 +93,9 @@ export class SnippetService {
         scope,
         await this.isAdmin(userId),
       ),
-      ...(q
-        ? {
-            AND: [
+      AND: [
+        ...(q
+          ? [
               {
                 OR: [
                   { name: { contains: q } },
@@ -92,9 +103,10 @@ export class SnippetService {
                   { tags: { some: { name: { contains: q } } } },
                 ],
               },
-            ],
-          }
-        : {}),
+            ]
+          : []),
+        ...(tagName ? [{ tags: { some: { name: tagName } } }] : []),
+      ],
     };
 
     const [snippets, total] = await Promise.all([
@@ -225,12 +237,7 @@ export class SnippetService {
         description: snippet.description,
         visibility: snippet.visibility,
         creator: { connect: { id: user.userId } },
-        tags: {
-          connectOrCreate: snippet.tags.map((name) => ({
-            where: { name },
-            create: { name },
-          })),
-        },
+        tags: { connectOrCreate: connectOrCreateTags(snippet.tags) },
       },
       include: {
         tags: true,
@@ -306,10 +313,7 @@ export class SnippetService {
           // We conditionally add the 'tags' object only if it exists in the DTO
           ...(updateSnippetDto.tags && {
             tags: {
-              connectOrCreate: updateSnippetDto.tags.map((name) => ({
-                where: { name },
-                create: { name },
-              })),
+              connectOrCreate: connectOrCreateTags(updateSnippetDto.tags),
             },
           }),
         },
