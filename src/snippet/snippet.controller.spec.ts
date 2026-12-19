@@ -10,6 +10,8 @@ describe('SnippetController', () => {
     createSnippet: jest.fn(),
     updateSnippet: jest.fn(),
     deleteSnippet: jest.fn(),
+    getSnippetRevisions: jest.fn(),
+    restoreSnippetRevision: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -27,5 +29,20 @@ describe('SnippetController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  it('lists versions for the current user', async () => {
+    mockSnippetService.getSnippetRevisions.mockResolvedValue([]);
+    await controller.getSnippetRevisions(7, { userId: 3 } as never);
+    expect(mockSnippetService.getSnippetRevisions).toHaveBeenCalledWith(7, 3);
+  });
+
+  it('restores a version for the current user', async () => {
+    await controller.restoreSnippetRevision(7, 10, { userId: 3 } as never);
+    expect(mockSnippetService.restoreSnippetRevision).toHaveBeenCalledWith(
+      7,
+      10,
+      3,
+    );
   });
 });
