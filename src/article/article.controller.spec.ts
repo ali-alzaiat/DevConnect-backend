@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ArticleController } from './article.controller';
 import { ArticleService } from './article.service';
+import { SeriesService } from './series.service';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 
@@ -12,6 +13,7 @@ describe('ArticleController', () => {
       controllers: [ArticleController],
       providers: [
         ArticleService,
+        SeriesService,
         {
           provide: PrismaService,
           useValue: {

@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { ArticleSeriesNavDto } from './series-response.dto';
 import {
   IsDate,
   IsNumber,
@@ -44,4 +45,20 @@ export default class ArticleResponseDto {
     enum: ['ADMIN', 'OWNER', 'EDIT', 'SHARE', 'VIEW'],
   })
   permission?: string;
+
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    type: Number,
+    description: 'Series the article belongs to, if any',
+  })
+  seriesId?: number | null;
+
+  @ApiProperty({
+    required: false,
+    type: ArticleSeriesNavDto,
+    description:
+      'Series navigation. Only returned by GET /article/:id when the article is part of a series.',
+  })
+  series?: ArticleSeriesNavDto;
 }
