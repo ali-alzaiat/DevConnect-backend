@@ -9,6 +9,7 @@ export function mapProjectToDTO(
     id: project.id,
     title: project.title,
     description: project.description ?? undefined,
+    repoUrl: project.repoUrl ?? null,
     owner: project.owner,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,

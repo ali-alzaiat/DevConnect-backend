@@ -14,6 +14,7 @@ import { ProjectService } from './project.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { ProjectResponseDto } from './dto/project-response.dto';
+import { ProjectRepositoryDto } from './dto/project-repository.dto';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
@@ -94,6 +95,25 @@ export class ProjectController {
     @CurrentUser() user: UserEntity,
   ): Promise<ProjectResponseDto> {
     return this.projectService.getProjectById(id, user.userId);
+  }
+
+  @Get(':id/repository')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "Get GitHub details of the project's linked repository",
+    description:
+      'Stars, forks, language and the latest commit, read from GitHub and cached for 10 minutes. Check status: not_found means GitHub has no public repo at that address, unavailable means GitHub could not be reached.',
+  })
+  @ApiResponse({ status: 200, type: ProjectRepositoryDto })
+  @ApiResponse({
+    status: 404,
+    description: 'Project not found, or no repository is linked',
+  })
+  getProjectRepository(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: UserEntity,
+  ): Promise<ProjectRepositoryDto> {
+    return this.projectService.getProjectRepository(id, user.userId);
   }
 
   @Patch(':id')
