@@ -8,6 +8,8 @@ import {
   IsString,
 } from 'class-validator';
 import { Task } from '../entities/task.entity';
+import { BoardColumn } from '../entities/board-column.entity';
+import { Label } from '../entities/label.entity';
 
 export class ProjectResponseDto {
   @IsNumber()
@@ -25,6 +27,20 @@ export class ProjectResponseDto {
   @IsArray()
   @ApiProperty({ type: [Task] })
   tasks: Task[];
+
+  @ApiProperty({
+    type: [BoardColumn],
+    required: false,
+    description: 'Board columns from left to right (single project only)',
+  })
+  columns?: BoardColumn[];
+
+  @ApiProperty({
+    type: [Label],
+    required: false,
+    description: 'Labels tasks can use (single project only)',
+  })
+  labels?: Label[];
 
   @IsObject()
   @ApiProperty({ required: false })

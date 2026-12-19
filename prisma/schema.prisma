@@ -88,6 +88,8 @@ model Project {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   tasks       Task[]
+  columns     BoardColumn[]
+  labels      Label[]
 
   // Relation to User
   ownerId Int?
@@ -104,8 +106,15 @@ model Task {
   dueDate     DateTime
   status      TaskStatus @default(TO_DO)
   priority    Priority   @default(MEDIUM)
-  /// Position within its status column on the board, starting at 0
+  /// Position within its board column, starting at 0
   order       Int        @default(0)
+
+  /// Board column the task sits in. Null for tasks saved without one, which
+  /// the board shows in the first column of the task's status.
+  columnId Int?
+  column   BoardColumn? @relation(fields: [columnId], references: [id], onDelete: SetNull)
+
+  labels TaskLabel[]
 
   // Relation to User
   assigneeId Int?
@@ -116,6 +125,47 @@ model Task {
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, status, order])
+  @@index([columnId, order])
+}
+
+/// A column on a project's kanban board. Each column counts as one of the
+/// fixed statuses (its category), so progress and "done" keep working.
+model BoardColumn {
+  id       Int        @id @default(autoincrement())
+  name     String     @db.VarChar(50)
+  category TaskStatus @default(TO_DO)
+  /// Position on the board from left to right, starting at 0
+  order    Int        @default(0)
+
+  projectId Int
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks     Task[]
+
+  @@index([projectId, order])
+}
+
+/// A label that can be put on a project's tasks
+model Label {
+  id    Int    @id @default(autoincrement())
+  name  String @db.VarChar(40)
+  /// One of the board's label color names (see LABEL_COLORS)
+  color String @db.VarChar(20)
+
+  projectId Int
+  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks     TaskLabel[]
+
+  @@unique([projectId, name])
+}
+
+model TaskLabel {
+  taskId  Int
+  task    Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  labelId Int
+  label   Label @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, labelId])
+  @@index([labelId])
 }
 
 enum TaskStatus {

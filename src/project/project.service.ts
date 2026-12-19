@@ -11,7 +11,9 @@ import { UpdateProjectDto } from './dto/update-project.dto';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
-import { mapProjectToDTO } from './project.utils';
+import { mapProjectToDTO, PROJECT_BOARD_INCLUDE } from './project.utils';
+import { DEFAULT_COLUMNS } from './board.constants';
+import { ensureColumns } from './board.utils';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ProjectResponseDto } from './dto/project-response.dto';
@@ -74,11 +76,14 @@ export class ProjectService {
             })) || [],
         },
         owner: { connect: { id: user.userId } },
+        columns: {
+          create: DEFAULT_COLUMNS.map((column, order) => ({
+            ...column,
+            order,
+          })),
+        },
       },
-      include: {
-        tasks: true,
-        owner: { select: { id: true, name: true } },
-      },
+      include: PROJECT_BOARD_INCLUDE,
     });
     this.logger.log(
       'Project created successfully with title: ' + newProject.title,
@@ -188,11 +193,18 @@ export class ProjectService {
             }),
       },
       include: {
-        tasks: true,
-        owner: { select: { id: true, name: true } },
+        ...PROJECT_BOARD_INCLUDE,
         permissions: { where: { userId } },
       },
     });
+    if (project && project.columns.length === 0) {
+      // Projects made before custom columns, or seeded, get the defaults
+      await ensureColumns(this.prisma, id);
+      project.columns = await this.prisma.boardColumn.findMany({
+        where: { projectId: id },
+        orderBy: [{ order: 'asc' }, { id: 'asc' }],
+      });
+    }
     if (!project) {
       this.logger.warn(`Project with ID ${id} not found or not accessible`);
       throw new NotFoundException(`Project with ID ${id} not found`);
@@ -261,6 +273,12 @@ export class ProjectService {
           },
         });
 
+        const current = await tx.task.findMany({
+          where: { projectId: id, id: { in: incomingIds } },
+          select: { id: true, status: true },
+        });
+        const statusById = new Map(current.map((t) => [t.id, t.status]));
+
         await Promise.all(
           tasksToUpdate.map((task) =>
             tx.task.update({
@@ -270,6 +288,11 @@ export class ProjectService {
                 description: task.description,
                 status: task.status,
                 dueDate: task.dueDate,
+                // A new status sends the task to the first column of that
+                // status, which the board fills in when it next changes
+                ...(task.status && task.status !== statusById.get(task.id!)
+                  ? { columnId: null }
+                  : {}),
               },
             }),
           ),
@@ -278,7 +301,11 @@ export class ProjectService {
         if (tasksToCreate.length > 0) {
           await tx.task.createMany({
             data: tasksToCreate.map((task) => ({
-              ...task,
+              title: task.title,
+              description: task.description,
+              dueDate: task.dueDate,
+              status: task.status,
+              priority: task.priority,
               projectId: id,
             })),
           });
@@ -287,10 +314,7 @@ export class ProjectService {
 
       return tx.project.findUnique({
         where: { id },
-        include: {
-          tasks: true,
-          owner: { select: { id: true, name: true } },
-        },
+        include: PROJECT_BOARD_INCLUDE,
       });
     });
 
