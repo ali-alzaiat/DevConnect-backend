@@ -8,7 +8,7 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
-import { MAX_TAGS_PER_ITEM, MAX_TAG_LENGTH } from 'src/common/tags/tags';
+import { MAX_TAGS_PER_ARTICLE, MAX_TAG_LENGTH } from 'src/common/tags/tags';
 
 export class createArticleDto {
   @IsString()
@@ -37,7 +37,7 @@ export class createArticleDto {
   visibility?: Visibility;
 
   @IsArray()
-  @ArrayMaxSize(MAX_TAGS_PER_ITEM)
+  @ArrayMaxSize(MAX_TAGS_PER_ARTICLE)
   @IsString({ each: true })
   @MaxLength(MAX_TAG_LENGTH + 1, { each: true })
   @IsOptional()
@@ -46,7 +46,7 @@ export class createArticleDto {
     isArray: true,
     required: false,
     description:
-      'Topics, at most 10. Stored lower case without "#", spaces become dashes',
+      'Topics, at most 4. Stored lower case without "#", spaces become dashes',
     example: ['react', 'testing'],
   })
   tags?: string[];

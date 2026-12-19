@@ -10,12 +10,28 @@ import {
   Query,
   ParseEnumPipe,
   ParseIntPipe,
+  Put,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ArticleService } from './article.service';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ArticleService,
+  MAX_COVER_BYTES,
+  UploadedImage,
+} from './article.service';
+import { CoverUploadDto } from './dto/cover-upload.dto';
 import { createArticleDto } from './dto/create-article.dto';
 import ArticleResponseDto from './dto/article-response.dto';
 import { ListScope } from 'src/common/visibility/visibility';
-import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { updateArticleDto } from './dto/update-article.dto';
 import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
@@ -105,6 +121,44 @@ export class ArticleController {
     @CurrentUser() user: UserEntity,
   ) {
     return this.articleService.updateArticle(id, updateArticleDto, user.userId);
+  }
+
+  @Put(':id/cover')
+  @UseInterceptors(
+    // Multer stops reading past the limit and answers 413 itself
+    FileInterceptor('file', { limits: { fileSize: MAX_COVER_BYTES + 1 } }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ type: CoverUploadDto })
+  @ApiOperation({
+    summary: 'Upload a cover image (PNG, JPEG or WebP, up to 5 MB)',
+    operationId: 'uploadArticleCover',
+  })
+  @ApiResponse({ status: 200, type: ArticleResponseDto })
+  @ApiResponse({ status: 400, description: 'Not a PNG, JPEG or WebP image' })
+  @ApiResponse({ status: 403, description: 'You cannot edit this article' })
+  @ApiResponse({ status: 413, description: 'The image is larger than 5 MB' })
+  uploadCover(
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFile() file: UploadedImage | undefined,
+    @CurrentUser() user: UserEntity,
+  ): Promise<ArticleResponseDto> {
+    return this.articleService.setCoverImage(id, file, user.userId);
+  }
+
+  @Delete(':id/cover')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Remove the cover image',
+    operationId: 'removeArticleCover',
+  })
+  @ApiResponse({ status: 200, type: ArticleResponseDto })
+  @ApiResponse({ status: 403, description: 'You cannot edit this article' })
+  removeCover(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: UserEntity,
+  ): Promise<ArticleResponseDto> {
+    return this.articleService.removeCoverImage(id, user.userId);
   }
 
   @Delete(':id')

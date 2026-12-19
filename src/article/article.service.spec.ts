@@ -2,7 +2,13 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ArticleService } from './article.service';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
-import { NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  NotFoundException,
+  ForbiddenException,
+  PayloadTooLargeException,
+} from '@nestjs/common';
+import { StorageService } from 'src/common/storage/storage.service';
 import { Visibility } from '@prisma/client';
 import { ListScope } from 'src/common/visibility/visibility';
 
@@ -18,6 +24,7 @@ describe('ArticleService', () => {
   };
 
   let cacheManager: Record<string, jest.Mock>;
+  let storage: Record<string, jest.Mock>;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -48,12 +55,21 @@ describe('ArticleService', () => {
             del: jest.fn(),
           },
         },
+        {
+          provide: StorageService,
+          useValue: {
+            saveImage: jest.fn(),
+            remove: jest.fn(),
+            urlFor: jest.fn((key: string) => `/v1/files/${key}`),
+          },
+        },
       ],
     }).compile();
 
     service = module.get<ArticleService>(ArticleService);
     prisma = module.get(PrismaService);
     cacheManager = module.get(CACHE_MANAGER);
+    storage = module.get(StorageService);
   });
 
   it('should be defined', () => {
@@ -342,6 +358,211 @@ describe('ArticleService', () => {
         set: [],
         connectOrCreate: [{ where: { name: 'ts' }, create: { name: 'ts' } }],
       });
+    });
+  });
+
+  describe('reading time', () => {
+    it('calculates reading time on create', async () => {
+      cacheManager.get.mockResolvedValue(1);
+      prisma.article.create.mockResolvedValue({
+        id: 4,
+        title: 'T',
+        content: '',
+        description: null,
+        visibility: Visibility.PRIVATE,
+        readingTimeMinutes: 3,
+        coverImageKey: null,
+        author: { id: 1, name: 'User' },
+        tags: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const result = await service.createArticle(
+        { title: 'T', content: Array(660).fill('word').join(' ') },
+        { userId: 1, email: 'test@test.com' },
+      );
+
+      const data = (
+        prisma.article.create.mock.calls[0] as [
+          { data: { readingTimeMinutes: number } },
+        ]
+      )[0].data;
+      expect(data.readingTimeMinutes).toBe(3);
+      expect(result.readingTimeMinutes).toBe(3);
+    });
+
+    it('recalculates only when the content changes', async () => {
+      prisma.article.findUnique.mockResolvedValue({
+        id: 1,
+        authorId: 1,
+        visibility: Visibility.PRIVATE,
+      });
+      prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      prisma.article.findFirst.mockResolvedValue({ id: 1 });
+      prisma.article.update.mockResolvedValue({
+        id: 1,
+        title: 'T',
+        content: '',
+        description: null,
+        visibility: Visibility.PRIVATE,
+        author: { id: 1, name: 'User' },
+        tags: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      cacheManager.get.mockResolvedValue(1);
+
+      await service.updateArticle(1, { title: 'New' }, 1);
+      await service.updateArticle(
+        1,
+        { content: Array(1100).fill('word').join(' ') },
+        1,
+      );
+
+      const calls = prisma.article.update.mock.calls as [
+        { data: Record<string, unknown> },
+      ][];
+      expect(calls[0][0].data.readingTimeMinutes).toBeUndefined();
+      expect(calls[1][0].data.readingTimeMinutes).toBe(5);
+    });
+  });
+
+  describe('article tags limit', () => {
+    it('keeps at most 4 tags on an article', async () => {
+      cacheManager.get.mockResolvedValue(1);
+      prisma.article.create.mockResolvedValue({
+        id: 5,
+        title: 'T',
+        content: '',
+        author: { id: 1, name: 'User' },
+        tags: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      await service.createArticle(
+        { title: 'T', content: '', tags: ['a', 'b', 'c', 'd', 'e'] },
+        { userId: 1, email: 'test@test.com' },
+      );
+
+      const data = (
+        prisma.article.create.mock.calls[0] as [
+          { data: { tags: { connectOrCreate: unknown[] } } },
+        ]
+      )[0].data;
+      expect(data.tags.connectOrCreate).toHaveLength(4);
+    });
+  });
+
+  describe('cover image', () => {
+    const png = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0,
+    ]);
+    const updatedArticle = {
+      id: 1,
+      title: 'T',
+      content: '',
+      description: null,
+      visibility: Visibility.PRIVATE,
+      coverImageKey: 'covers/new.png',
+      readingTimeMinutes: 1,
+      author: { id: 1, name: 'User' },
+      tags: [],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    beforeEach(() => {
+      prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      prisma.article.findFirst.mockResolvedValue({ id: 1 });
+      cacheManager.get.mockResolvedValue(1);
+    });
+
+    it('stores the image, saves its key and removes the old one', async () => {
+      prisma.article.findUnique.mockResolvedValue({
+        coverImageKey: 'covers/old.png',
+      });
+      storage.saveImage.mockResolvedValue('covers/new.png');
+      prisma.article.update.mockResolvedValue(updatedArticle);
+
+      const result = await service.setCoverImage(
+        1,
+        { buffer: png, size: png.length },
+        1,
+      );
+
+      expect(storage.saveImage).toHaveBeenCalledWith(
+        'covers',
+        png,
+        'image/png',
+      );
+      expect(storage.remove).toHaveBeenCalledWith('covers/old.png');
+      expect(result.coverImageUrl).toBe('/v1/files/covers/new.png');
+    });
+
+    it('rejects files that are not images', async () => {
+      prisma.article.findUnique.mockResolvedValue({ coverImageKey: null });
+      const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+
+      await expect(
+        service.setCoverImage(1, { buffer: svg, size: svg.length }, 1),
+      ).rejects.toThrow(BadRequestException);
+      expect(storage.saveImage).not.toHaveBeenCalled();
+    });
+
+    it('rejects images over 5 MB', async () => {
+      prisma.article.findUnique.mockResolvedValue({ coverImageKey: null });
+
+      await expect(
+        service.setCoverImage(1, { buffer: png, size: 6 * 1024 * 1024 }, 1),
+      ).rejects.toThrow(PayloadTooLargeException);
+    });
+
+    it('stops people who cannot edit the article', async () => {
+      prisma.article.findUnique.mockResolvedValue({ coverImageKey: null });
+      prisma.article.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.setCoverImage(1, { buffer: png, size: png.length }, 2),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('removes the stored file when saving the key fails', async () => {
+      prisma.article.findUnique.mockResolvedValue({ coverImageKey: null });
+      storage.saveImage.mockResolvedValue('covers/new.png');
+      prisma.article.update.mockRejectedValue(new Error('db down'));
+
+      await expect(
+        service.setCoverImage(1, { buffer: png, size: png.length }, 1),
+      ).rejects.toThrow('db down');
+      expect(storage.remove).toHaveBeenCalledWith('covers/new.png');
+    });
+
+    it('removes the cover', async () => {
+      prisma.article.findUnique.mockResolvedValue({
+        coverImageKey: 'covers/old.png',
+      });
+      prisma.article.update.mockResolvedValue({
+        ...updatedArticle,
+        coverImageKey: null,
+      });
+
+      const result = await service.removeCoverImage(1, 1);
+
+      expect(storage.remove).toHaveBeenCalledWith('covers/old.png');
+      expect(result.coverImageUrl).toBeUndefined();
+    });
+
+    it('deletes the cover file with the article', async () => {
+      prisma.article.findUnique.mockResolvedValue({
+        id: 1,
+        coverImageKey: 'covers/old.png',
+      });
+
+      await service.deleteArticle(1, 1);
+
+      expect(storage.remove).toHaveBeenCalledWith('covers/old.png');
     });
   });
 });

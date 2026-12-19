@@ -15,6 +15,7 @@ import { AuthModule } from './auth/auth.module';
 import { UserModule } from './user/user.module';
 import { ChatModule } from './chat/chat.module';
 import { FollowModule } from './follow/follow.module';
+import { StorageModule } from './common/storage/storage.module';
 import { JwtAuthGuard } from './auth/guard/jwt-auth.guard';
 import { RolesGuard } from './auth/guard/roles.guard';
 import { JwtModule } from '@nestjs/jwt';
@@ -48,6 +49,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
     UserModule,
     ChatModule,
     FollowModule,
+    StorageModule,
     JwtModule.registerAsync({
       global: true,
       useFactory: (configService: ConfigService) => ({

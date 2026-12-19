@@ -24,3 +24,14 @@ describe('tags', () => {
     ]);
   });
 });
+
+describe('normalizeTags limit', () => {
+  it('keeps at most the given number of tags', () => {
+    expect(normalizeTags(['a', 'b', 'c', 'd', 'e'], 4)).toEqual([
+      'a',
+      'b',
+      'c',
+      'd',
+    ]);
+  });
+});

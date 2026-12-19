@@ -87,6 +87,26 @@ PORT=3000
 FRONTEND_URL="http://localhost:5173"
 ```
 
+### File uploads (article cover images)
+
+Uploads go to object storage. Without any settings they are saved on disk in `./uploads` and served by the API at `/v1/files/...`, which is fine for development.
+
+For production, use any S3-compatible bucket (AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces):
+
+```env
+STORAGE_DRIVER=s3
+S3_BUCKET=devconnect-uploads
+S3_REGION=us-east-1
+S3_ACCESS_KEY_ID=...
+S3_SECRET_ACCESS_KEY=...
+# Only for non-AWS providers, e.g. https://<account>.r2.cloudflarestorage.com or http://localhost:9000
+S3_ENDPOINT=
+# "true" for MinIO
+S3_FORCE_PATH_STYLE=false
+# Optional: public bucket or CDN address; images then load from there instead of through the API
+S3_PUBLIC_URL=https://cdn.example.com
+```
+
 > When running via Docker Compose, the hostnames should point to the service names defined in `docker-compose.yml` (e.g. `mysql`, `redis`).
 
 ---
