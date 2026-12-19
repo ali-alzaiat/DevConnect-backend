@@ -4,12 +4,12 @@ import {
   LoggerService,
   NotFoundException,
 } from '@nestjs/common';
-import { TaskStatus } from '@prisma/client';
+import { Prisma, TaskStatus } from '@prisma/client';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { ProjectService } from './project.service';
 import { MoveTaskDto } from './dto/move-task.dto';
-import { Task } from './entities/task.entity';
-import { mapProjectToDTO } from './project.utils';
+import { Task, TaskStatusEnum } from './entities/task.entity';
+import { attachLooseTasks, ensureColumns, loadBoard } from './board.utils';
 
 @Injectable()
 export class TaskMoveService {
@@ -21,84 +21,120 @@ export class TaskMoveService {
   ) {}
 
   /**
-   * Moves a task to `status` at position `index` and renumbers the columns it
+   * Moves a task to a column at position `index` and renumbers the columns it
    * left and entered, so every column stays numbered 0..n-1 without gaps.
-   * Returns all of the project's tasks in board order.
+   * The task takes the status its new column counts as. Returns all of the
+   * project's tasks in board order.
    */
   async moveTask(
     projectId: number,
     taskId: number,
-    { status, index }: MoveTaskDto,
+    { columnId, status, index }: MoveTaskDto,
     userId: number,
   ): Promise<Task[]> {
     await this.projectService.assertCanModify(projectId, userId);
 
-    const project = await this.prisma.$transaction(async (tx) => {
-      const task = await tx.task.findFirst({
+    const board = await this.prisma.$transaction(async (tx) => {
+      const exists = await tx.task.findFirst({
         where: { id: taskId, projectId },
-        select: { id: true, status: true },
+        select: { id: true },
       });
-      if (!task) {
+      if (!exists) {
         throw new NotFoundException(
           `Task with ID ${taskId} not found in project ${projectId}`,
         );
       }
+      await ensureColumns(tx, projectId);
+      await attachLooseTasks(tx, projectId);
 
-      const targetStatus = status as TaskStatus;
-      const columns =
-        task.status === targetStatus
-          ? [targetStatus]
-          : [task.status, targetStatus];
+      const task = await tx.task.findUniqueOrThrow({
+        where: { id: taskId },
+        select: { id: true, columnId: true },
+      });
+      const target = await this.findTargetColumn(
+        tx,
+        projectId,
+        columnId,
+        status,
+      );
+      const sourceId = task.columnId!;
+
       const columnTasks = await tx.task.findMany({
-        where: { projectId, status: { in: columns }, id: { not: taskId } },
+        where: {
+          projectId,
+          columnId: { in: [...new Set([sourceId, target.id])] },
+          id: { not: taskId },
+        },
         orderBy: [{ order: 'asc' }, { id: 'asc' }],
-        select: { id: true, status: true, order: true },
+        select: { id: true, columnId: true, order: true },
       });
 
-      const target = columnTasks.filter((t) => t.status === targetStatus);
-      const position = Math.min(index, target.length);
-      target.splice(position, 0, {
+      const targetTasks = columnTasks.filter((t) => t.columnId === target.id);
+      const position = Math.min(index, targetTasks.length);
+      targetTasks.splice(position, 0, {
         id: taskId,
-        status: targetStatus,
+        columnId: target.id,
         order: -1,
       });
-
-      const source =
-        task.status === targetStatus
+      const sourceTasks =
+        sourceId === target.id
           ? []
-          : columnTasks.filter((t) => t.status === task.status);
+          : columnTasks.filter((t) => t.columnId === sourceId);
 
       // Renumber both columns, writing only rows whose position changed
       const renumbered = [
-        ...target.map((t, i) => ({ ...t, newOrder: i })),
-        ...source.map((t, i) => ({ ...t, newOrder: i })),
+        ...targetTasks.map((t, i) => ({ ...t, newOrder: i })),
+        ...sourceTasks.map((t, i) => ({ ...t, newOrder: i })),
       ];
-      const updates = renumbered
-        .filter((t) => t.id === taskId || t.order !== t.newOrder)
-        .map((t) =>
-          tx.task.update({
-            where: { id: t.id },
-            data:
-              t.id === taskId
-                ? { status: targetStatus, order: t.newOrder }
-                : { order: t.newOrder },
-          }),
-        );
-      await Promise.all(updates);
+      await Promise.all(
+        renumbered
+          .filter((t) => t.id === taskId || t.order !== t.newOrder)
+          .map((t) =>
+            tx.task.update({
+              where: { id: t.id },
+              data:
+                t.id === taskId
+                  ? {
+                      columnId: target.id,
+                      status: target.category,
+                      order: t.newOrder,
+                    }
+                  : { order: t.newOrder },
+            }),
+          ),
+      );
 
-      return tx.project.findUniqueOrThrow({
-        where: { id: projectId },
-        include: {
-          tasks: true,
-          owner: { select: { id: true, name: true } },
-        },
-      });
+      return loadBoard(tx, projectId);
     });
 
     this.logger.log(
-      `Moved task ${taskId} of project ${projectId} to ${status} at ${index}`,
+      `Moved task ${taskId} of project ${projectId} to column ${columnId ?? status} at ${index}`,
     );
     await this.projectService.invalidateProjectsCache();
-    return mapProjectToDTO(project).tasks;
+    return board.tasks;
+  }
+
+  /** The column named by id, or else the first column of `status` */
+  private async findTargetColumn(
+    tx: Prisma.TransactionClient,
+    projectId: number,
+    columnId: number | undefined,
+    status: TaskStatusEnum | undefined,
+  ) {
+    const column = await tx.boardColumn.findFirst({
+      where:
+        columnId !== undefined
+          ? { id: columnId, projectId }
+          : { projectId, category: status as TaskStatus },
+      orderBy: [{ order: 'asc' }, { id: 'asc' }],
+    });
+    if (!column) {
+      throw new NotFoundException(
+        columnId !== undefined
+          ? `Column with ID ${columnId} not found in project ${projectId}`
+          : `No column with status ${status} in project ${projectId}`,
+      );
+    }
+    return column;
   }
 }
