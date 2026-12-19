@@ -1,3 +1,4 @@
+import { COMMENT_COUNT } from 'src/comment/comment-count';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import {
   ForbiddenException,
@@ -41,7 +42,7 @@ export class SnippetService {
     await this.cacheManager.set('snippet_version', version + 1, 0);
   }
 
-  private async invalidateSnippetCache() {
+  async invalidateSnippetCache() {
     await this.incrementSnippetVersion();
   }
 
@@ -104,6 +105,7 @@ export class SnippetService {
         orderBy: { createdAt: Prisma.SortOrder.desc },
         where,
         include: {
+          _count: COMMENT_COUNT,
           creator: {
             select: { id: true, name: true },
           },
@@ -192,6 +194,7 @@ export class SnippetService {
         ),
       },
       include: {
+        _count: COMMENT_COUNT,
         creator: {
           select: { id: true, name: true },
         },
@@ -233,6 +236,7 @@ export class SnippetService {
         },
       },
       include: {
+        _count: COMMENT_COUNT,
         tags: true,
         creator: { select: { id: true, name: true } },
       },
@@ -314,6 +318,7 @@ export class SnippetService {
           }),
         },
         include: {
+          _count: COMMENT_COUNT,
           tags: true,
           creator: { select: { id: true, name: true } },
         },

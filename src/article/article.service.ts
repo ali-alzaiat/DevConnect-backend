@@ -1,3 +1,4 @@
+import { COMMENT_COUNT } from 'src/comment/comment-count';
 import {
   ForbiddenException,
   Inject,
@@ -104,6 +105,7 @@ export class ArticleService {
         orderBy: { createdAt: Prisma.SortOrder.desc },
         where,
         include: {
+          _count: COMMENT_COUNT,
           author: {
             select: { id: true, name: true },
           },
@@ -191,6 +193,7 @@ export class ArticleService {
         ),
       },
       include: {
+        _count: COMMENT_COUNT,
         author: {
           select: { id: true, name: true },
         },
@@ -228,6 +231,7 @@ export class ArticleService {
         author: { connect: { id: user.userId } },
       },
       include: {
+        _count: COMMENT_COUNT,
         author: {
           select: { id: true, name: true },
         },
@@ -267,7 +271,10 @@ export class ArticleService {
     const updatedArticle = await this.prisma.article.update({
       where: { id: articleId },
       data: updateArticleDto,
-      include: { author: { select: { id: true, name: true } } },
+      include: {
+        author: { select: { id: true, name: true } },
+        _count: COMMENT_COUNT,
+      },
     });
     this.logger.log(`Updated article with ID ${articleId}`);
     await this.invalidateArticlesCache();

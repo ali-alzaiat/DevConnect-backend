@@ -44,6 +44,10 @@ export default class SnippetResponseDTO {
   @ApiProperty({ enum: Visibility, enumName: 'Visibility' })
   visibility: Visibility;
 
+  @IsNumber()
+  @ApiProperty({ description: 'Comments shown on the item' })
+  commentCount: number;
+
   @IsIn(['ADMIN', 'OWNER', 'EDIT', 'SHARE', 'VIEW'])
   @ApiProperty({
     required: false,
