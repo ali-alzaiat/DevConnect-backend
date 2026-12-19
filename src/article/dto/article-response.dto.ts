@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Visibility } from '@prisma/client';
+import { ArticleStatus, Visibility } from '@prisma/client';
 import {
   IsDate,
   IsEnum,
@@ -43,6 +43,32 @@ export default class ArticleResponseDto {
   @IsEnum(Visibility)
   @ApiProperty({ enum: Visibility, enumName: 'Visibility' })
   visibility: Visibility;
+
+  @IsEnum(ArticleStatus)
+  @ApiProperty({ enum: ArticleStatus, enumName: 'ArticleStatus' })
+  status: ArticleStatus;
+
+  @IsDate()
+  @IsOptional()
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    type: String,
+    format: 'date-time',
+    description: 'When a SCHEDULED article will go live',
+  })
+  publishAt?: Date | null;
+
+  @IsDate()
+  @IsOptional()
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    type: String,
+    format: 'date-time',
+    description: 'When the article went live; null for drafts',
+  })
+  publishedAt?: Date | null;
 
   @IsIn(['ADMIN', 'OWNER', 'EDIT', 'SHARE', 'VIEW'])
   @ApiProperty({

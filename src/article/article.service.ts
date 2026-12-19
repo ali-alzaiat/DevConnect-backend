@@ -10,7 +10,7 @@ import { PrismaService } from 'src/common/prisma/prisma.service';
 import ArticleResponseDto from './dto/article-response.dto';
 import { mapArticleToDTO } from './article.util';
 import { createArticleDto } from './dto/create-article.dto';
-import { PermissionLevel, Prisma } from '@prisma/client';
+import { ArticleStatus, PermissionLevel, Prisma } from '@prisma/client';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { updateArticleDto } from './dto/update-article.dto';
@@ -22,6 +22,19 @@ import {
   detailAccessFilter,
   listAccessFilter,
 } from 'src/common/visibility/visibility';
+import { resolvePublishing } from './article-publishing';
+
+const AUTHOR = { author: { select: { id: true, name: true } } } as const;
+
+/** How each status list is sorted */
+const ORDER_BY: Record<
+  ArticleStatus,
+  Prisma.ArticleOrderByWithRelationInput[]
+> = {
+  [ArticleStatus.PUBLISHED]: [{ publishedAt: 'desc' }, { id: 'desc' }],
+  [ArticleStatus.SCHEDULED]: [{ publishAt: 'asc' }, { id: 'asc' }],
+  [ArticleStatus.DRAFT]: [{ updatedAt: 'desc' }, { id: 'desc' }],
+};
 
 @Injectable()
 export class ArticleService {
@@ -42,9 +55,10 @@ export class ArticleService {
     q: string | undefined,
     userId: number | undefined,
     scope: ListScope,
+    status: ArticleStatus,
   ) {
     const version = await this.getArticleVersion();
-    return `articles_v_${version}_u${userId ?? 0}_${scope}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    return `articles_v_${version}_u${userId ?? 0}_${scope}_${status}_page_${page}_limit_${limit}_q_${q ?? ''}`;
   }
 
   private async incrementArticleVersion() {
@@ -62,8 +76,16 @@ export class ArticleService {
     q?: string,
     userId?: number,
     scope: ListScope = ListScope.ALL,
+    status: ArticleStatus = ArticleStatus.PUBLISHED,
   ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
-    const cacheKey = await this.getCacheKey(page, limit, q, userId, scope);
+    const cacheKey = await this.getCacheKey(
+      page,
+      limit,
+      q,
+      userId,
+      scope,
+      status,
+    );
     const cachedData: PaginatedResponseDto<ArticleResponseDto> | undefined =
       await this.cacheManager.get(cacheKey);
 
@@ -75,13 +97,18 @@ export class ArticleService {
     }
 
     const where: Prisma.ArticleWhereInput = {
-      // Articles they wrote, articles shared with them and, unless the scope
-      // is "mine", everyone's public articles; admins see everything
-      ...listAccessFilter<Prisma.ArticleWhereInput>(
-        [{ authorId: userId }, { permissions: { some: { userId } } }],
-        scope,
-        await this.isAdmin(userId),
-      ),
+      ...(status === ArticleStatus.PUBLISHED
+        ? // Articles they wrote, articles shared with them and, unless the
+          // scope is "mine", everyone's public articles; admins see everything
+          listAccessFilter<Prisma.ArticleWhereInput>(
+            [{ authorId: userId }, { permissions: { some: { userId } } }],
+            scope,
+            await this.isAdmin(userId),
+          )
+        : // Drafts and scheduled articles: only the author's own, whatever
+          // the scope, and not even admins see other people's
+          { authorId: userId ?? -1 }),
+      status,
       ...(q
         ? {
             AND: [
@@ -101,13 +128,9 @@ export class ArticleService {
       this.prisma.article.findMany({
         skip: (page - 1) * limit,
         take: limit,
-        orderBy: { createdAt: Prisma.SortOrder.desc },
+        orderBy: ORDER_BY[status],
         where,
-        include: {
-          author: {
-            select: { id: true, name: true },
-          },
-        },
+        include: AUTHOR,
       }),
       this.prisma.article.count({ where }),
     ]);
@@ -155,6 +178,54 @@ export class ArticleService {
     );
   }
 
+  /**
+   * Drafts and scheduled articles are hidden from everyone but their author,
+   * so to others they answer 404 rather than revealing that they exist.
+   */
+  private assertCanSeeUnpublished(
+    article: { id: number; status: ArticleStatus; authorId: number | null },
+    userId: number,
+  ) {
+    if (article.status === ArticleStatus.PUBLISHED) return;
+    if (article.authorId === userId) return;
+    throw new NotFoundException(`Article with ID ${article.id} not found`);
+  }
+
+  /**
+   * Publishes every SCHEDULED article whose time has come, dated at its
+   * scheduled time. The status check in each update makes this safe to run
+   * from several servers at once: an article is only published once.
+   * Returns how many articles went live.
+   */
+  async publishDueArticles(now: Date = new Date()): Promise<number> {
+    const due = await this.prisma.article.findMany({
+      where: { status: ArticleStatus.SCHEDULED, publishAt: { lte: now } },
+      select: { id: true, publishAt: true },
+      orderBy: { publishAt: 'asc' },
+      take: 500,
+    });
+    if (due.length === 0) return 0;
+
+    const results = await this.prisma.$transaction(
+      due.map(({ id, publishAt }) =>
+        this.prisma.article.updateMany({
+          where: { id, status: ArticleStatus.SCHEDULED },
+          data: {
+            status: ArticleStatus.PUBLISHED,
+            publishedAt: publishAt ?? now,
+            publishAt: null,
+          },
+        }),
+      ),
+    );
+    const published = results.reduce((sum, r) => sum + r.count, 0);
+    if (published > 0) {
+      this.logger.log(`Published ${published} scheduled article(s)`);
+      await this.invalidateArticlesCache();
+    }
+    return published;
+  }
+
   /** Throws unless the user wrote the article, has EDIT access, or is an admin */
   private async assertCanModify(id: number, userId: number) {
     if (await this.isAdmin(userId)) return;
@@ -189,6 +260,15 @@ export class ArticleService {
           [{ authorId: userId }, { permissions: { some: { userId } } }],
           admin,
         ),
+        // Drafts and scheduled articles open for their author only
+        AND: [
+          {
+            OR: [
+              { status: ArticleStatus.PUBLISHED },
+              { authorId: userId ?? -1 },
+            ],
+          },
+        ],
       },
       include: {
         author: {
@@ -219,19 +299,18 @@ export class ArticleService {
   ): Promise<ArticleResponseDto> {
     this.logger.log(`Creating article titled "${article.title}"`);
 
+    const publishing = resolvePublishing(null, article);
+
     const newArticle = await this.prisma.article.create({
       data: {
         title: article.title,
         description: article.description,
         content: article.content,
         visibility: article.visibility,
+        ...publishing,
         author: { connect: { id: user.userId } },
       },
-      include: {
-        author: {
-          select: { id: true, name: true },
-        },
-      },
+      include: AUTHOR,
     });
 
     this.logger.log(
@@ -255,6 +334,7 @@ export class ArticleService {
     if (!article) {
       throw new NotFoundException(`Article with ID ${articleId} not found`);
     }
+    this.assertCanSeeUnpublished(article, userId);
 
     await this.assertCanModify(articleId, userId);
     if (
@@ -264,10 +344,18 @@ export class ArticleService {
       await this.assertCanChangeVisibility(article.authorId, userId);
     }
 
+    const { status, publishAt, ...fields } = updateArticleDto;
+    const publishing = resolvePublishing(article, { status, publishAt });
+    if (publishing && article.authorId !== userId) {
+      throw new ForbiddenException(
+        'Only the author can publish, schedule or unpublish this article',
+      );
+    }
+
     const updatedArticle = await this.prisma.article.update({
       where: { id: articleId },
-      data: updateArticleDto,
-      include: { author: { select: { id: true, name: true } } },
+      data: { ...fields, ...publishing },
+      include: AUTHOR,
     });
     this.logger.log(`Updated article with ID ${articleId}`);
     await this.invalidateArticlesCache();
@@ -282,6 +370,7 @@ export class ArticleService {
     if (!article) {
       throw new NotFoundException(`Article with ID ${id} not found`);
     }
+    this.assertCanSeeUnpublished(article, userId);
 
     await this.assertCanModify(id, userId);
 
