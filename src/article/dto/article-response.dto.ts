@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Visibility } from '@prisma/client';
 import {
+  IsArray,
   IsDate,
   IsEnum,
   IsNumber,
@@ -27,6 +28,10 @@ export default class ArticleResponseDto {
   @IsString()
   @ApiProperty()
   content: string;
+
+  @IsArray()
+  @ApiProperty({ type: String, isArray: true })
+  tags: string[];
 
   @IsObject()
   @ApiProperty()

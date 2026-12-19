@@ -94,6 +94,7 @@ describe('ArticleService', () => {
         description: '',
         content: '',
         author: { id: 1, name: 'User' },
+        tags: [],
         authorId: 1,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -159,6 +160,7 @@ describe('ArticleService', () => {
       authorId: 2,
       visibility: Visibility.PRIVATE,
       author: { id: 2, name: 'Author' },
+      tags: [{ name: 'go' }],
       permissions: [],
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -256,6 +258,90 @@ describe('ArticleService', () => {
         2,
       );
       expect(result.visibility).toBe(Visibility.PUBLIC);
+    });
+  });
+
+  describe('tags', () => {
+    it('filters the list by a normalized tag', async () => {
+      cacheManager.get.mockResolvedValue(undefined);
+      prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      prisma.article.findMany.mockResolvedValue([]);
+      prisma.article.count.mockResolvedValue(0);
+
+      await service.getAllArticles(1, 10, undefined, 1, ListScope.ALL, '#Go');
+
+      const where = (
+        prisma.article.findMany.mock.calls[0] as [{ where: { AND: unknown[] } }]
+      )[0].where;
+      expect(where.AND).toContainEqual({ tags: { some: { name: 'go' } } });
+      expect(cacheManager.set).toHaveBeenCalledWith(
+        expect.stringContaining('_tag_go'),
+        expect.anything(),
+      );
+    });
+
+    it('creates an article with normalized tags', async () => {
+      cacheManager.get.mockResolvedValue(1);
+      prisma.article.create.mockResolvedValue({
+        id: 3,
+        title: 'T',
+        content: '',
+        description: null,
+        visibility: Visibility.PRIVATE,
+        author: { id: 1, name: 'User' },
+        tags: [{ name: 'react' }],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const result = await service.createArticle(
+        { title: 'T', content: '', tags: ['React', 'react '] },
+        { userId: 1, email: 'test@test.com' },
+      );
+
+      const data = (
+        prisma.article.create.mock.calls[0] as [{ data: { tags: unknown } }]
+      )[0].data;
+      expect(data.tags).toEqual({
+        connectOrCreate: [
+          { where: { name: 'react' }, create: { name: 'react' } },
+        ],
+      });
+      expect(result.tags).toEqual(['react']);
+    });
+
+    it('replaces tags on update only when a list is sent', async () => {
+      prisma.article.findUnique.mockResolvedValue({
+        id: 1,
+        authorId: 1,
+        visibility: Visibility.PRIVATE,
+      });
+      prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      prisma.article.findFirst.mockResolvedValue({ id: 1 });
+      prisma.article.update.mockResolvedValue({
+        id: 1,
+        title: 'T',
+        content: '',
+        description: null,
+        visibility: Visibility.PRIVATE,
+        author: { id: 1, name: 'User' },
+        tags: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      cacheManager.get.mockResolvedValue(1);
+
+      await service.updateArticle(1, { title: 'New' }, 1);
+      await service.updateArticle(1, { tags: ['ts'] }, 1);
+
+      const calls = prisma.article.update.mock.calls as [
+        { data: Record<string, unknown> },
+      ][];
+      expect(calls[0][0].data).toEqual({ title: 'New' });
+      expect(calls[1][0].data.tags).toEqual({
+        set: [],
+        connectOrCreate: [{ where: { name: 'ts' }, create: { name: 'ts' } }],
+      });
     });
   });
 });

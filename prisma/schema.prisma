@@ -39,6 +39,38 @@ model User {
   tasks       Task[]
 
   passwordResetTokens PasswordResetToken[]
+
+  // Follows: people this user follows, people who follow them, and tags
+  following    UserFollow[] @relation("UserFollowing")
+  followers    UserFollow[] @relation("UserFollowers")
+  followedTags TagFollow[]
+}
+
+// One row per "follower follows following". The composite key stops
+// duplicates; the second index serves follower lists and counts.
+model UserFollow {
+  followerId  Int
+  followingId Int
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("UserFollowing", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@id([followerId, followingId])
+  @@index([followingId, createdAt])
+}
+
+// One row per "user follows tag"
+model TagFollow {
+  userId    Int
+  tagId     Int
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([userId, tagId])
+  @@index([tagId])
 }
 
 // Single-use password reset tokens. Only a SHA-256 hash of the token is stored,
@@ -79,6 +111,9 @@ model Article {
 
   // Permissions
   permissions ArticlePermission[]
+
+  // Topics, shared with snippets
+  tags Tag[] @relation("ArticleTags")
 
   // Who can find and open it; permission rows still grant access to private items
   visibility Visibility @default(PRIVATE)
@@ -164,9 +199,11 @@ model Snippet {
 }
 
 model Tag {
-  id       Int       @id @default(autoincrement())
-  name     String    @unique
-  snippets Snippet[] @relation("SnippetTags")
+  id       Int         @id @default(autoincrement())
+  name     String      @unique
+  snippets Snippet[]   @relation("SnippetTags")
+  articles Article[]   @relation("ArticleTags")
+  follows  TagFollow[]
 }
 
 model Chat {
