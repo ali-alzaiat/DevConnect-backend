@@ -85,6 +85,8 @@ model Project {
   id          Int      @id @default(autoincrement())
   title       String
   description String?  @db.Text
+  // Canonical https://github.com/<owner>/<repo> address, if one is linked
+  repoUrl     String?  @db.VarChar(255)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   tasks       Task[]

@@ -22,6 +22,14 @@ export class ProjectResponseDto {
   @ApiProperty({ required: false })
   description?: string;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    required: false,
+    description: 'Linked GitHub repository, as https://github.com/owner/repo',
+  })
+  repoUrl?: string | null;
+
   @IsArray()
   @ApiProperty({ type: [Task] })
   tasks: Task[];

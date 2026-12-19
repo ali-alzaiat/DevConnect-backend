@@ -18,6 +18,8 @@ import { ProjectResponseDto } from './dto/project-response.dto';
 import { ProjectListingFilter } from 'src/types/project-list-filters';
 import { ItemPermission } from 'src/types/item-permission';
 import { PermissionLevel } from '@prisma/client';
+import { GithubRepoService } from './github/github-repo.service';
+import { ProjectRepositoryDto } from './dto/project-repository.dto';
 
 @Injectable()
 export class ProjectService {
@@ -26,6 +28,7 @@ export class ProjectService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private githubRepoService: GithubRepoService,
   ) {}
 
   private async getCacheKey(
@@ -64,6 +67,7 @@ export class ProjectService {
       data: {
         title: createProjectDto.title,
         description: createProjectDto.description,
+        repoUrl: createProjectDto.repoUrl ?? null,
         tasks: {
           create:
             createProjectDto.tasks?.map((task) => ({
@@ -204,6 +208,37 @@ export class ProjectService {
         ? 'OWNER'
         : ((project.permissions[0]?.level as ItemPermission) ?? 'VIEW');
     return { ...mapProjectToDTO(project), permission };
+  }
+
+  /**
+   * Live GitHub details (stars, language, latest commit) for the project's
+   * linked repository. Anyone who can view the project can read them.
+   */
+  async getProjectRepository(
+    id: number,
+    userId: number,
+  ): Promise<ProjectRepositoryDto> {
+    const admin = await this.isAdmin(userId);
+    const project = await this.prisma.project.findFirst({
+      where: {
+        id,
+        ...(admin
+          ? {}
+          : {
+              OR: [{ ownerId: userId }, { permissions: { some: { userId } } }],
+            }),
+      },
+      select: { repoUrl: true },
+    });
+    if (!project) {
+      throw new NotFoundException(`Project with ID ${id} not found`);
+    }
+    if (!project.repoUrl) {
+      throw new NotFoundException(
+        `Project with ID ${id} has no linked repository`,
+      );
+    }
+    return this.githubRepoService.getSummary(project.repoUrl);
   }
 
   /** Throws unless the user owns the project, has EDIT access, or is an admin */
