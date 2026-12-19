@@ -19,6 +19,11 @@ describe('SnippetService', () => {
     user: {
       findUnique: jest.fn(),
     },
+    snippetRevision: {
+      findFirst: jest.fn(),
+      findMany: jest.fn(),
+      create: jest.fn(),
+    },
     $transaction: jest.fn(),
   };
   const mockCacheManager = {
@@ -131,6 +136,156 @@ describe('SnippetService', () => {
       const result = await service.updateSnippet(7, { language: 'go' }, 1);
       expect(lastData(mockPrisma.snippet.update).language).toBe('go');
       expect(result.language).toBe('go');
+    });
+  });
+
+  describe('version history', () => {
+    const current = {
+      id: 7,
+      name: 'debounce',
+      description: null,
+      code: 'const x = 1;',
+      language: 'typescript',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      creatorId: 1,
+    };
+    const withRelations = (over: object = {}) => ({
+      ...current,
+      tags: [],
+      creator: { id: 1, name: 'Ali' },
+      ...over,
+    });
+
+    /** The `data` of the latest stored version */
+    const lastRevision = () =>
+      (
+        mockPrisma.snippetRevision.create.mock.lastCall as [
+          { data: Record<string, unknown> },
+        ]
+      )[0].data;
+
+    beforeEach(() => {
+      mockPrisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+      mockPrisma.$transaction.mockImplementation(
+        (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+      );
+    });
+
+    it('stores version 1 when a snippet is created', async () => {
+      mockPrisma.snippet.create.mockResolvedValue(withRelations());
+      await service.createSnippet(
+        { name: 'debounce', code: 'const x = 1;', tags: [] },
+        { userId: 1 } as never,
+      );
+      const data = (
+        mockPrisma.snippet.create.mock.lastCall as [
+          { data: { revisions: { create: { number: number; code: string } } } },
+        ]
+      )[0].data;
+      expect(data.revisions.create).toMatchObject({
+        number: 1,
+        code: 'const x = 1;',
+      });
+    });
+
+    it('adds the next version when the code changes', async () => {
+      mockPrisma.snippet.findUnique.mockResolvedValue(current);
+      mockPrisma.snippet.findFirst.mockResolvedValue({ id: 7 });
+      mockPrisma.snippet.update.mockResolvedValue(
+        withRelations({ code: 'const x = 2;' }),
+      );
+      mockPrisma.snippetRevision.findFirst.mockResolvedValue({ number: 3 });
+      await service.updateSnippet(7, { code: 'const x = 2;' }, 1);
+      expect(lastRevision()).toMatchObject({
+        snippetId: 7,
+        number: 4,
+        code: 'const x = 2;',
+        authorId: 1,
+        restoredFrom: null,
+      });
+    });
+
+    it('does not add a version when only tags change', async () => {
+      mockPrisma.snippet.findUnique.mockResolvedValue(current);
+      mockPrisma.snippet.findFirst.mockResolvedValue({ id: 7 });
+      mockPrisma.snippet.update.mockResolvedValue(withRelations());
+      await service.updateSnippet(7, { tags: ['react'] }, 1);
+      expect(mockPrisma.snippetRevision.create).not.toHaveBeenCalled();
+    });
+
+    it('lists versions newest first for someone who can see the snippet', async () => {
+      mockPrisma.snippet.findFirst.mockResolvedValue(
+        withRelations({ permissions: [] }),
+      );
+      mockPrisma.snippetRevision.findMany.mockResolvedValue([
+        {
+          ...current,
+          id: 12,
+          number: 2,
+          snippetId: 7,
+          restoredFrom: null,
+          authorId: 1,
+          author: { id: 1, name: 'Ali' },
+        },
+      ]);
+      const result = await service.getSnippetRevisions(7, 1);
+      expect(mockPrisma.snippetRevision.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { snippetId: 7 },
+          orderBy: { number: 'desc' },
+        }),
+      );
+      expect(result[0]).toMatchObject({
+        id: 12,
+        number: 2,
+        author: { id: 1, name: 'Ali' },
+      });
+    });
+
+    it('hides the history of a snippet the user cannot see', async () => {
+      mockPrisma.snippet.findFirst.mockResolvedValue(null);
+      await expect(service.getSnippetRevisions(7, 2)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockPrisma.snippetRevision.findMany).not.toHaveBeenCalled();
+    });
+
+    it('restores an old version as a new version', async () => {
+      mockPrisma.snippet.findUnique.mockResolvedValue(current);
+      mockPrisma.snippet.findFirst.mockResolvedValue({ id: 7 });
+      mockPrisma.snippetRevision.findFirst
+        .mockResolvedValueOnce({
+          ...current,
+          id: 10,
+          number: 1,
+          code: 'let x = 0;',
+        })
+        .mockResolvedValueOnce({ number: 5 });
+      mockPrisma.snippet.update.mockResolvedValue(
+        withRelations({ code: 'let x = 0;' }),
+      );
+      const result = await service.restoreSnippetRevision(7, 10, 1);
+      expect(result.code).toBe('let x = 0;');
+      expect(lastRevision()).toMatchObject({ number: 6, restoredFrom: 1 });
+    });
+
+    it('refuses a restore from someone without edit access', async () => {
+      mockPrisma.snippet.findUnique.mockResolvedValue(current);
+      mockPrisma.snippet.findFirst.mockResolvedValue(null);
+      await expect(service.restoreSnippetRevision(7, 10, 2)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(mockPrisma.snippet.update).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 for a version of another snippet', async () => {
+      mockPrisma.snippet.findUnique.mockResolvedValue(current);
+      mockPrisma.snippet.findFirst.mockResolvedValue({ id: 7 });
+      mockPrisma.snippetRevision.findFirst.mockResolvedValue(null);
+      await expect(service.restoreSnippetRevision(7, 99, 1)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

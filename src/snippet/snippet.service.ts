@@ -11,7 +11,12 @@ import { PrismaService } from 'src/common/prisma/prisma.service';
 import { Cache } from 'cache-manager';
 import { PermissionLevel, Prisma } from '@prisma/client';
 import SnippetResponseDTO from './dto/snippet-response.dto';
-import { mapSnippetToDTO } from './snippet.util';
+import {
+  contentChanged,
+  mapRevisionToDTO,
+  mapSnippetToDTO,
+} from './snippet.util';
+import SnippetRevisionDTO from './dto/snippet-revision.dto';
 import CreateSnippetDTO from './dto/create-snippet.dto';
 import { UpdateSnippetDto } from './dto/update-snippet.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
@@ -209,6 +214,17 @@ export class SnippetService {
         language: snippet.language ?? null,
         description: snippet.description,
         creator: { connect: { id: user.userId } },
+        // Every snippet's history starts with the content it was created with
+        revisions: {
+          create: {
+            number: 1,
+            name: snippet.name,
+            description: snippet.description,
+            code: snippet.code,
+            language: snippet.language ?? null,
+            author: { connect: { id: user.userId } },
+          },
+        },
         tags: {
           connectOrCreate: snippet.tags.map((name) => ({
             where: { name },
@@ -273,7 +289,7 @@ export class SnippetService {
         });
       }
 
-      return tx.snippet.update({
+      const updated = await tx.snippet.update({
         where: { id },
         data: {
           name: updateSnippetDto.name,
@@ -296,6 +312,12 @@ export class SnippetService {
           creator: { select: { id: true, name: true } },
         },
       });
+
+      // A save that only changed tags does not make a new version
+      if (contentChanged(existingSnippet, updated)) {
+        await this.addRevision(tx, updated, userId);
+      }
+      return updated;
     });
 
     this.logger.log(`Updated snippet with id ${id}`);
@@ -303,4 +325,110 @@ export class SnippetService {
 
     return mapSnippetToDTO(snippet);
   }
+
+  /** Stores the snippet's current content as its next version number */
+  private async addRevision(
+    tx: Prisma.TransactionClient,
+    snippet: {
+      id: number;
+      name: string;
+      description: string | null;
+      code: string;
+      language: string | null;
+    },
+    authorId: number,
+    restoredFrom?: number,
+  ) {
+    const latest = await tx.snippetRevision.findFirst({
+      where: { snippetId: snippet.id },
+      orderBy: { number: Prisma.SortOrder.desc },
+      select: { number: true },
+    });
+    await tx.snippetRevision.create({
+      data: {
+        snippetId: snippet.id,
+        number: (latest?.number ?? 0) + 1,
+        name: snippet.name,
+        description: snippet.description,
+        code: snippet.code,
+        language: snippet.language,
+        restoredFrom: restoredFrom ?? null,
+        authorId,
+      },
+    });
+  }
+
+  /**
+   * Lists a snippet's saved versions, newest first. Anyone who can open the
+   * snippet can read its history.
+   */
+  async getSnippetRevisions(
+    id: number,
+    userId: number,
+  ): Promise<SnippetRevisionDTO[]> {
+    // Throws 404 when the user can't see the snippet
+    await this.getSnippetById(id, userId);
+
+    const revisions = await this.prisma.snippetRevision.findMany({
+      where: { snippetId: id },
+      orderBy: { number: Prisma.SortOrder.desc },
+      take: SnippetService.MAX_REVISIONS_LISTED,
+      include: { author: { select: { id: true, name: true } } },
+    });
+    return revisions.map(mapRevisionToDTO);
+  }
+
+  /**
+   * Puts an older version's content back on the snippet. The restore is saved
+   * as a new version, so nothing in the history is lost.
+   */
+  async restoreSnippetRevision(
+    id: number,
+    revisionId: number,
+    userId: number,
+  ): Promise<SnippetResponseDTO> {
+    const existing = await this.prisma.snippet.findUnique({ where: { id } });
+    if (!existing) {
+      throw new NotFoundException(`Snippet with ID ${id} not found`);
+    }
+    await this.assertCanModify(id, userId);
+
+    const revision = await this.prisma.snippetRevision.findFirst({
+      where: { id: revisionId, snippetId: id },
+    });
+    if (!revision) {
+      throw new NotFoundException(
+        `Version ${revisionId} of snippet ${id} not found`,
+      );
+    }
+
+    const snippet = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.snippet.update({
+        where: { id },
+        data: {
+          name: revision.name,
+          description: revision.description,
+          code: revision.code,
+          language: revision.language,
+        },
+        include: {
+          tags: true,
+          creator: { select: { id: true, name: true } },
+        },
+      });
+      if (contentChanged(existing, updated)) {
+        await this.addRevision(tx, updated, userId, revision.number);
+      }
+      return updated;
+    });
+
+    this.logger.log(
+      `Restored snippet ${id} to version ${revision.number} by user ${userId}`,
+    );
+    await this.invalidateSnippetCache();
+    return mapSnippetToDTO(snippet);
+  }
+
+  /** The history list shows at most this many versions */
+  static readonly MAX_REVISIONS_LISTED = 100;
 }

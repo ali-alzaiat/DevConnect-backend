@@ -33,6 +33,7 @@ model User {
   articlePermissions ArticlePermission[]
   projectPermissions ProjectPermission[]
   snippetPermissions SnippetPermission[]
+  snippetRevisions   SnippetRevision[] @relation("SnippetRevisionAuthor")
 
   // Preferences
   preferences UserPreference?
@@ -145,6 +146,30 @@ model Snippet {
 
   // Permissions
   permissions SnippetPermission[]
+
+  // Saved versions, one per save that changed the content
+  revisions SnippetRevision[]
+}
+
+/// A saved copy of a snippet's content at one point in time
+model SnippetRevision {
+  id          Int      @id @default(autoincrement())
+  snippetId   Int
+  // 1, 2, 3... per snippet, shown to users as "Version N"
+  number      Int
+  name        String
+  description String?  @db.Text
+  code        String   @db.Text
+  language    String?  @db.VarChar(32)
+  // Set when this version was made by restoring an older one
+  restoredFrom Int?
+  createdAt   DateTime @default(now())
+
+  authorId Int?
+  author   User?   @relation("SnippetRevisionAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  snippet  Snippet @relation(fields: [snippetId], references: [id], onDelete: Cascade)
+
+  @@unique([snippetId, number])
 }
 
 model Tag {

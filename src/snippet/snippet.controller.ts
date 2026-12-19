@@ -15,6 +15,7 @@ import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import SnippetResponseDTO from './dto/snippet-response.dto';
 import CreateSnippetDTO from './dto/create-snippet.dto';
 import { UpdateSnippetDto } from './dto/update-snippet.dto';
+import SnippetRevisionDTO from './dto/snippet-revision.dto';
 import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
@@ -61,6 +62,40 @@ export class SnippetController {
     @CurrentUser() user: UserEntity,
   ): Promise<SnippetResponseDTO> {
     return this.snippetService.getSnippetById(id, user.userId);
+  }
+
+  @Get(':id/revisions')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "List a snippet's saved versions, newest first (up to 100)",
+  })
+  @ApiResponse({ status: 200, type: SnippetRevisionDTO, isArray: true })
+  @ApiResponse({ status: 404, description: 'Snippet not found' })
+  getSnippetRevisions(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: UserEntity,
+  ): Promise<SnippetRevisionDTO[]> {
+    return this.snippetService.getSnippetRevisions(id, user.userId);
+  }
+
+  @Post(':id/revisions/:revisionId/restore')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Restore an older version; the restore is saved as a new version',
+  })
+  @ApiResponse({ status: 200, type: SnippetResponseDTO })
+  @ApiResponse({ status: 403, description: 'No permission to edit' })
+  @ApiResponse({ status: 404, description: 'Snippet or version not found' })
+  restoreSnippetRevision(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('revisionId', ParseIntPipe) revisionId: number,
+    @CurrentUser() user: UserEntity,
+  ): Promise<SnippetResponseDTO> {
+    return this.snippetService.restoreSnippetRevision(
+      id,
+      revisionId,
+      user.userId,
+    );
   }
 
   @Post()
