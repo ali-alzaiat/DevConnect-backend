@@ -186,9 +186,38 @@ describe('ArticleService', () => {
 
     it('keeps the scope in the cache key', async () => {
       await service.getAllArticles(1, 10, undefined, 1, ListScope.MINE);
-      expect((cacheManager.get.mock.calls[1] as [string])[0]).toContain(
-        '_mine_',
-      );
+      const keys = cacheManager.get.mock.calls.map(([key]) => key as string);
+      expect(keys.at(-1)).toMatch(/^list:article:s\d+:mine:/);
+    });
+
+    it('a private edit refreshes only the people who can see the article', async () => {
+      prisma.article.findUnique.mockResolvedValue({
+        ...stored,
+        permissions: [{ userId: 5 }],
+      });
+      prisma.article.findFirst.mockResolvedValue({ id: 1 });
+      prisma.article.update.mockResolvedValue(stored);
+      cacheManager.set.mockClear();
+      await service.updateArticle(1, { title: 'New' }, 2);
+      const stamped = cacheManager.set.mock.calls.map(([key]) => key as string);
+      expect(stamped.sort()).toEqual([
+        'list:article:stamp:every',
+        'list:article:stamp:user:2',
+        'list:article:stamp:user:5',
+      ]);
+    });
+
+    it("unpublishing an article also refreshes everyone's public lists", async () => {
+      prisma.article.findUnique.mockResolvedValue({
+        ...stored,
+        visibility: Visibility.PUBLIC,
+      });
+      prisma.article.findFirst.mockResolvedValue({ id: 1 });
+      prisma.article.update.mockResolvedValue(stored);
+      cacheManager.set.mockClear();
+      await service.updateArticle(1, { visibility: Visibility.PRIVATE }, 2);
+      const stamped = cacheManager.set.mock.calls.map(([key]) => key as string);
+      expect(stamped).toContain('list:article:stamp:public');
     });
 
     it('opens public and unlisted articles by link', async () => {

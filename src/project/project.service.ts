@@ -17,12 +17,13 @@ import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ProjectResponseDto } from './dto/project-response.dto';
 import { ProjectListingFilter } from 'src/types/project-list-filters';
 import { ItemPermission } from 'src/types/item-permission';
-import { PermissionLevel, Prisma } from '@prisma/client';
+import { PermissionLevel, Prisma, Visibility } from '@prisma/client';
 import {
   ListScope,
   detailAccessFilter,
   listAccessFilter,
 } from 'src/common/visibility/visibility';
+import { ListCache } from 'src/common/cache/list-cache';
 
 @Injectable()
 export class ProjectService {
@@ -31,31 +32,34 @@ export class ProjectService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
-  ) {}
-
-  private async getCacheKey(
-    filters: ProjectListingFilter,
-    userId: number,
-  ): Promise<string> {
-    const version = await this.getProjectCacheVersion();
-    return `projects_v${version}_u${userId}_${JSON.stringify(filters)}`;
+  ) {
+    this.lists = new ListCache(cacheManager, 'project');
   }
 
-  // Helper to get the current version
-  private async getProjectCacheVersion(): Promise<number> {
-    const version = await this.cacheManager.get('project_version');
-    return (version as number) || 1;
-  }
+  private readonly lists: ListCache;
 
-  // Helper to bump version
-  private async incrementProjectCacheVersion() {
-    const version = await this.getProjectCacheVersion();
-    // Set version in all stores
-    await this.cacheManager.set('project_version', version + 1, 0); // 0 = infinite TTL
-  }
-
-  async invalidateProjectsCache() {
-    await this.incrementProjectCacheVersion();
+  /**
+   * Refreshes the cached lists that could show this project: its owner's,
+   * the lists of people it is shared with, and everyone's when it is or was
+   * public. Call it after any write that changes what a list shows.
+   */
+  async invalidateProjectLists(
+    project: {
+      ownerId: number | null;
+      visibility: Visibility;
+      permissions?: { userId: number }[];
+    },
+    previousVisibility?: Visibility,
+  ) {
+    await this.lists.invalidate({
+      userIds: [
+        project.ownerId,
+        ...(project.permissions ?? []).map((p) => p.userId),
+      ],
+      public:
+        project.visibility === Visibility.PUBLIC ||
+        previousVisibility === Visibility.PUBLIC,
+    });
   }
 
   async createProject(
@@ -89,7 +93,7 @@ export class ProjectService {
     this.logger.log(
       'Project created successfully with title: ' + newProject.title,
     );
-    await this.invalidateProjectsCache();
+    await this.invalidateProjectLists(newProject);
     return mapProjectToDTO(newProject);
   }
 
@@ -105,7 +109,13 @@ export class ProjectService {
       searchTerm,
       scope = ListScope.ALL,
     } = filters;
-    const cacheKey = await this.getCacheKey(filters, userId);
+    const admin = await this.isAdmin(userId);
+    const cacheKey = await this.lists.keyFor({
+      userId,
+      scope,
+      isAdmin: admin,
+      params: JSON.stringify(filters),
+    });
     const cachedData: PaginatedResponseDto<ProjectResponseDto> | undefined =
       await this.cacheManager.get(cacheKey);
 
@@ -122,7 +132,7 @@ export class ProjectService {
       ...listAccessFilter<Prisma.ProjectWhereInput>(
         [{ ownerId: userId }, { permissions: { some: { userId } } }],
         scope,
-        await this.isAdmin(userId),
+        admin,
       ),
       ...(searchTerm
         ? {
@@ -254,6 +264,7 @@ export class ProjectService {
 
     const existingProject = await this.prisma.project.findUnique({
       where: { id },
+      include: { permissions: { select: { userId: true } } },
     });
 
     if (!existingProject) {
@@ -322,11 +333,14 @@ export class ProjectService {
       });
     });
 
-    await this.invalidateProjectsCache();
-
     if (!updatedProject) {
       throw new NotFoundException(`Project with ID ${id} not found`);
     }
+
+    await this.invalidateProjectLists(
+      { ...updatedProject, permissions: existingProject.permissions },
+      existingProject.visibility,
+    );
 
     return mapProjectToDTO(updatedProject);
   }
@@ -334,6 +348,7 @@ export class ProjectService {
   async deleteProject(id: number, userId: number): Promise<void> {
     const project = await this.prisma.project.findUnique({
       where: { id },
+      include: { permissions: { select: { userId: true } } },
     });
 
     if (!project) {
@@ -346,6 +361,6 @@ export class ProjectService {
       where: { id },
     });
     this.logger.log(`Deleted project with ID ${id}`);
-    await this.invalidateProjectsCache();
+    await this.invalidateProjectLists(project);
   }
 }

@@ -28,7 +28,7 @@ NestJS 11, Prisma 6 (MySQL), Redis (cache-manager + Keyv), Passport JWT, bcrypt,
 ### Database
 - Schema changes go in `prisma/schema.prisma`. Run `npx prisma generate` after every change.
 - Use Prisma transactions for operations spanning multiple tables.
-- Use the versioned cache pattern (incrementing key version on write) for read-heavy endpoints.
+- Cache list endpoints through `ListCache` (`common/cache/list-cache.ts`): keys carry per-user and public version stamps, and a write refreshes only the stamps of the people who can see the item.
 
 ### Authentication & Authorization
 - JWT auth via `@nestjs/passport` + `passport-jwt`. The `JwtAuthGuard` protects routes.
@@ -67,7 +67,7 @@ src/
   app.module.ts             -- Root module (imports all feature modules)
   auth/                     -- Auth module (login, signup, JWT strategy, guards, decorators)
   user/                     -- User module (CRUD, profile)
-  article/                  -- Article module (cache-version pattern)
+  article/                  -- Article module (cached lists via ListCache)
   project/                  -- Project & Task module (Prisma transactions)
   snippet/                  -- Snippet module (tag relations)
   common/

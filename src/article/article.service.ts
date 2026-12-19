@@ -10,7 +10,7 @@ import { PrismaService } from 'src/common/prisma/prisma.service';
 import ArticleResponseDto from './dto/article-response.dto';
 import { mapArticleToDTO } from './article.util';
 import { createArticleDto } from './dto/create-article.dto';
-import { PermissionLevel, Prisma } from '@prisma/client';
+import { PermissionLevel, Prisma, Visibility } from '@prisma/client';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { updateArticleDto } from './dto/update-article.dto';
@@ -22,6 +22,7 @@ import {
   detailAccessFilter,
   listAccessFilter,
 } from 'src/common/visibility/visibility';
+import { ListCache } from 'src/common/cache/list-cache';
 
 @Injectable()
 export class ArticleService {
@@ -29,31 +30,34 @@ export class ArticleService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
-  ) {}
-
-  private async getArticleVersion(): Promise<number> {
-    const v = await this.cacheManager.get('article_version');
-    return (v as number) || 1;
-  }
-
-  private async getCacheKey(
-    page: number,
-    limit: number,
-    q: string | undefined,
-    userId: number | undefined,
-    scope: ListScope,
   ) {
-    const version = await this.getArticleVersion();
-    return `articles_v_${version}_u${userId ?? 0}_${scope}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    this.lists = new ListCache(cacheManager, 'article');
   }
 
-  private async incrementArticleVersion() {
-    const version = await this.getArticleVersion();
-    await this.cacheManager.set('article_version', version + 1, 0);
-  }
+  private readonly lists: ListCache;
 
-  async invalidateArticlesCache() {
-    await this.incrementArticleVersion();
+  /**
+   * Refreshes the cached lists that could show this article: its author's,
+   * the lists of people it is shared with, and everyone's when it is or was
+   * public. Call it after any write that changes what a list shows.
+   */
+  async invalidateArticleLists(
+    article: {
+      authorId: number | null;
+      visibility: Visibility;
+      permissions?: { userId: number }[];
+    },
+    previousVisibility?: Visibility,
+  ) {
+    await this.lists.invalidate({
+      userIds: [
+        article.authorId,
+        ...(article.permissions ?? []).map((p) => p.userId),
+      ],
+      public:
+        article.visibility === Visibility.PUBLIC ||
+        previousVisibility === Visibility.PUBLIC,
+    });
   }
 
   async getAllArticles(
@@ -63,7 +67,13 @@ export class ArticleService {
     userId?: number,
     scope: ListScope = ListScope.ALL,
   ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
-    const cacheKey = await this.getCacheKey(page, limit, q, userId, scope);
+    const admin = await this.isAdmin(userId);
+    const cacheKey = await this.lists.keyFor({
+      userId,
+      scope,
+      isAdmin: admin,
+      params: `page=${page}&limit=${limit}&q=${q ?? ''}`,
+    });
     const cachedData: PaginatedResponseDto<ArticleResponseDto> | undefined =
       await this.cacheManager.get(cacheKey);
 
@@ -80,7 +90,7 @@ export class ArticleService {
       ...listAccessFilter<Prisma.ArticleWhereInput>(
         [{ authorId: userId }, { permissions: { some: { userId } } }],
         scope,
-        await this.isAdmin(userId),
+        admin,
       ),
       ...(q
         ? {
@@ -238,7 +248,7 @@ export class ArticleService {
       `Created article titled "${article.title}" with ID ${newArticle.id}`,
     );
 
-    await this.invalidateArticlesCache();
+    await this.invalidateArticleLists(newArticle);
 
     return mapArticleToDTO(newArticle);
   }
@@ -250,6 +260,7 @@ export class ArticleService {
   ): Promise<ArticleResponseDto> {
     const article = await this.prisma.article.findUnique({
       where: { id: articleId },
+      include: { permissions: { select: { userId: true } } },
     });
 
     if (!article) {
@@ -270,13 +281,17 @@ export class ArticleService {
       include: { author: { select: { id: true, name: true } } },
     });
     this.logger.log(`Updated article with ID ${articleId}`);
-    await this.invalidateArticlesCache();
+    await this.invalidateArticleLists(
+      { ...updatedArticle, permissions: article.permissions },
+      article.visibility,
+    );
     return mapArticleToDTO(updatedArticle);
   }
 
   async deleteArticle(id: number, userId: number): Promise<void> {
     const article = await this.prisma.article.findUnique({
       where: { id },
+      include: { permissions: { select: { userId: true } } },
     });
 
     if (!article) {
@@ -289,6 +304,6 @@ export class ArticleService {
       where: { id },
     });
     this.logger.log(`Deleted article with ID ${id}`);
-    await this.invalidateArticlesCache();
+    await this.invalidateArticleLists(article);
   }
 }

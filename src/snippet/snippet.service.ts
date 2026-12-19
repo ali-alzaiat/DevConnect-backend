@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import { Cache } from 'cache-manager';
-import { PermissionLevel, Prisma } from '@prisma/client';
+import { PermissionLevel, Prisma, Visibility } from '@prisma/client';
 import SnippetResponseDTO from './dto/snippet-response.dto';
 import { mapSnippetToDTO } from './snippet.util';
 import CreateSnippetDTO from './dto/create-snippet.dto';
@@ -22,6 +22,7 @@ import {
   detailAccessFilter,
   listAccessFilter,
 } from 'src/common/visibility/visibility';
+import { ListCache } from 'src/common/cache/list-cache';
 
 @Injectable()
 export class SnippetService {
@@ -29,31 +30,34 @@ export class SnippetService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
-  ) {}
-
-  private async getSnippetCacheVersion(): Promise<number> {
-    const version = await this.cacheManager.get('snippet_version');
-    return (version as number) || 1;
-  }
-
-  private async incrementSnippetVersion() {
-    const version = await this.getSnippetCacheVersion();
-    await this.cacheManager.set('snippet_version', version + 1, 0);
-  }
-
-  private async invalidateSnippetCache() {
-    await this.incrementSnippetVersion();
-  }
-
-  private async getCacheKey(
-    page: number,
-    limit: number,
-    q: string | undefined,
-    userId: number,
-    scope: ListScope,
   ) {
-    const version = await this.getSnippetCacheVersion();
-    return `snippets_version_${version}_u${userId}_${scope}_page_${page}_limit_${limit}_q_${q ?? ''}`;
+    this.lists = new ListCache(cacheManager, 'snippet');
+  }
+
+  private readonly lists: ListCache;
+
+  /**
+   * Refreshes the cached lists that could show this snippet: its creator's,
+   * the lists of people it is shared with, and everyone's when it is or was
+   * public. Call it after any write that changes what a list shows.
+   */
+  async invalidateSnippetLists(
+    snippet: {
+      creatorId: number | null;
+      visibility: Visibility;
+      permissions?: { userId: number }[];
+    },
+    previousVisibility?: Visibility,
+  ) {
+    await this.lists.invalidate({
+      userIds: [
+        snippet.creatorId,
+        ...(snippet.permissions ?? []).map((p) => p.userId),
+      ],
+      public:
+        snippet.visibility === Visibility.PUBLIC ||
+        previousVisibility === Visibility.PUBLIC,
+    });
   }
 
   async getAllSnippets(
@@ -63,7 +67,13 @@ export class SnippetService {
     userId?: number,
     scope: ListScope = ListScope.ALL,
   ): Promise<PaginatedResponseDto<SnippetResponseDTO>> {
-    const cacheKey = await this.getCacheKey(page, limit, q, userId ?? 0, scope);
+    const admin = await this.isAdmin(userId);
+    const cacheKey = await this.lists.keyFor({
+      userId,
+      scope,
+      isAdmin: admin,
+      params: `page=${page}&limit=${limit}&q=${q ?? ''}`,
+    });
     const cachedData: PaginatedResponseDto<SnippetResponseDTO> | undefined =
       await this.cacheManager.get(cacheKey);
 
@@ -80,7 +90,7 @@ export class SnippetService {
       ...listAccessFilter<Prisma.SnippetWhereInput>(
         [{ creatorId: userId }, { permissions: { some: { userId } } }],
         scope,
-        await this.isAdmin(userId),
+        admin,
       ),
       ...(q
         ? {
@@ -239,7 +249,7 @@ export class SnippetService {
     });
 
     this.logger.log(`Created new snippet with ID ${newSnippet.id}`);
-    await this.invalidateSnippetCache();
+    await this.invalidateSnippetLists(newSnippet);
 
     return mapSnippetToDTO(newSnippet);
   }
@@ -247,6 +257,7 @@ export class SnippetService {
   async deleteSnippet(id: number, userId: number) {
     const snippet = await this.prisma.snippet.findUnique({
       where: { id },
+      include: { permissions: { select: { userId: true } } },
     });
 
     if (!snippet) {
@@ -259,7 +270,7 @@ export class SnippetService {
       where: { id },
     });
     this.logger.log(`deleted snippet with id ${id}`);
-    await this.invalidateSnippetCache();
+    await this.invalidateSnippetLists(snippet);
   }
 
   async updateSnippet(
@@ -269,6 +280,7 @@ export class SnippetService {
   ): Promise<SnippetResponseDTO> {
     const existingSnippet = await this.prisma.snippet.findUnique({
       where: { id },
+      include: { permissions: { select: { userId: true } } },
     });
 
     if (!existingSnippet) {
@@ -321,7 +333,10 @@ export class SnippetService {
     });
 
     this.logger.log(`Updated snippet with id ${id}`);
-    await this.invalidateSnippetCache();
+    await this.invalidateSnippetLists(
+      { ...snippet, permissions: existingSnippet.permissions },
+      existingSnippet.visibility,
+    );
 
     return mapSnippetToDTO(snippet);
   }
