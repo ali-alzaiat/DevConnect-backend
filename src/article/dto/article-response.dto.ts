@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { ReactionSummaryDto } from 'src/reaction/dto/reaction-summary.dto';
 import { Visibility } from '@prisma/client';
 import {
   IsDate,
@@ -50,4 +51,12 @@ export default class ArticleResponseDto {
     enum: ['ADMIN', 'OWNER', 'EDIT', 'SHARE', 'VIEW'],
   })
   permission?: string;
+
+  @IsOptional()
+  @ApiProperty({
+    required: false,
+    type: ReactionSummaryDto,
+    description: 'Reaction counts and your own reactions (lists and detail)',
+  })
+  reactions?: ReactionSummaryDto;
 }

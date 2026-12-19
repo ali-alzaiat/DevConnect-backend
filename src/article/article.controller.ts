@@ -12,6 +12,8 @@ import {
   ParseIntPipe,
 } from '@nestjs/common';
 import { ArticleService } from './article.service';
+import { ReactionTarget } from '@prisma/client';
+import { ReactionService } from 'src/reaction/reaction.service';
 import { createArticleDto } from './dto/create-article.dto';
 import ArticleResponseDto from './dto/article-response.dto';
 import { ListScope } from 'src/common/visibility/visibility';
@@ -25,7 +27,10 @@ import { ApiPaginatedResponse } from 'src/common/decorators/ApiPaginatedResponse
 @ApiTags('Articles')
 @Controller('article')
 export class ArticleController {
-  constructor(private articleService: ArticleService) {}
+  constructor(
+    private articleService: ArticleService,
+    private reactionService: ReactionService,
+  ) {}
 
   @Get()
   @HttpCode(200)
@@ -55,13 +60,23 @@ export class ArticleController {
     @Query('scope', new ParseEnumPipe(ListScope, { optional: true }))
     scope?: ListScope,
   ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
-    return await this.articleService.getAllArticles(
+    const result = await this.articleService.getAllArticles(
       page,
       limit,
       q,
       user.userId,
       scope,
     );
+    // Counts are added after the (cached) list so reacting never has to
+    // invalidate everyone's list cache
+    return {
+      ...result,
+      data: await this.reactionService.attach(
+        ReactionTarget.ARTICLE,
+        result.data,
+        user.userId,
+      ),
+    };
   }
 
   @Get(':id')
@@ -69,11 +84,17 @@ export class ArticleController {
   @ApiOperation({ summary: 'Get an article by ID' })
   @ApiResponse({ status: 200, type: ArticleResponseDto })
   @ApiResponse({ status: 404, description: 'Article not found' })
-  getArticleById(
+  async getArticleById(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: UserEntity,
   ): Promise<ArticleResponseDto> {
-    return this.articleService.getArticleById(id, user.userId);
+    const article = await this.articleService.getArticleById(id, user.userId);
+    const [withArticleReactions] = await this.reactionService.attach(
+      ReactionTarget.ARTICLE,
+      [article],
+      user.userId,
+    );
+    return withArticleReactions;
   }
 
   @Post()
