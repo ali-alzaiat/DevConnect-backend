@@ -39,6 +39,47 @@ model User {
   tasks       Task[]
 
   passwordResetTokens PasswordResetToken[]
+
+  // Rich profile (DC-315). Links are full https URLs; skills is a JSON array
+  // of short strings.
+  bio         String?      @db.Text
+  location    String?      @db.VarChar(100)
+  websiteUrl  String?      @db.VarChar(300)
+  githubUrl   String?      @db.VarChar(300)
+  linkedinUrl String?      @db.VarChar(300)
+  skills      Json?
+  avatar      UserAvatar?
+  profilePins ProfilePin[]
+}
+
+// An uploaded profile picture, kept in the database so no file storage is
+// needed. The browser shrinks it to a small square before upload.
+model UserAvatar {
+  userId    Int      @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  data      Bytes    @db.MediumBlob
+  mimeType  String   @db.VarChar(32)
+  updatedAt DateTime @updatedAt
+}
+
+// Items a person pins to the top of their profile. The item is looked up by
+// kind and id, so a deleted item leaves a pin that is skipped when read.
+model ProfilePin {
+  id       Int     @id @default(autoincrement())
+  userId   Int
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind     PinKind
+  itemId   Int
+  position Int
+
+  @@unique([userId, kind, itemId])
+  @@index([userId, position])
+}
+
+enum PinKind {
+  ARTICLE
+  SNIPPET
+  PROJECT
 }
 
 // Single-use password reset tokens. Only a SHA-256 hash of the token is stored,
@@ -116,6 +157,9 @@ model Task {
   dueDate     DateTime
   status      TaskStatus @default(TO_DO)
   priority    Priority   @default(MEDIUM)
+  // Set when the task moves to Done, cleared when it moves back; feeds the
+  // profile activity heatmap
+  completedAt DateTime?
 
   // Relation to User
   assigneeId Int?
@@ -124,6 +168,8 @@ model Task {
   // Relation to Project
   projectId Int
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([assigneeId, completedAt])
 }
 
 enum TaskStatus {
