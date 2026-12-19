@@ -17,6 +17,7 @@ import { updateArticleDto } from './dto/update-article.dto';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { PaginatedResponseDto } from 'src/common/dto/pagination.dto';
 import { ItemPermission } from 'src/types/item-permission';
+import { SeriesService } from './series.service';
 
 @Injectable()
 export class ArticleService {
@@ -24,6 +25,7 @@ export class ArticleService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private seriesService: SeriesService,
   ) {}
 
   private async getArticleVersion(): Promise<number> {
@@ -190,7 +192,17 @@ export class ArticleService {
       : article.authorId === userId
         ? 'OWNER'
         : ((article.permissions[0]?.level as ItemPermission) ?? 'VIEW');
-    return { ...mapArticleToDTO(article), permission };
+    const series = await this.seriesService.getNavForArticle(
+      article.id,
+      article.seriesId,
+      userId ?? -1,
+      admin,
+    );
+    return {
+      ...mapArticleToDTO(article),
+      permission,
+      ...(series ? { series } : {}),
+    };
   }
 
   async createArticle(
@@ -199,12 +211,24 @@ export class ArticleService {
   ): Promise<ArticleResponseDto> {
     this.logger.log(`Creating article titled "${article.title}"`);
 
+    let seriesOrder: number | undefined;
+    if (article.seriesId) {
+      await this.seriesService.assertSeriesFitsArticle(
+        article.seriesId,
+        user.userId,
+      );
+      seriesOrder = await this.seriesService.nextPartOrder(article.seriesId);
+    }
+
     const newArticle = await this.prisma.article.create({
       data: {
         title: article.title,
         description: article.description,
         content: article.content,
         author: { connect: { id: user.userId } },
+        ...(article.seriesId
+          ? { series: { connect: { id: article.seriesId } }, seriesOrder }
+          : {}),
       },
       include: {
         author: {
@@ -237,9 +261,24 @@ export class ArticleService {
 
     await this.assertCanModify(articleId, userId);
 
+    const { seriesId, ...fields } = updateArticleDto;
+    const data: Prisma.ArticleUncheckedUpdateInput = { ...fields };
+    if (seriesId === null) {
+      data.seriesId = null;
+      data.seriesOrder = null;
+    } else if (seriesId !== undefined && seriesId !== article.seriesId) {
+      // Joining (or moving to) a series puts the article at its end
+      await this.seriesService.assertSeriesFitsArticle(
+        seriesId,
+        article.authorId,
+      );
+      data.seriesId = seriesId;
+      data.seriesOrder = await this.seriesService.nextPartOrder(seriesId);
+    }
+
     const updatedArticle = await this.prisma.article.update({
       where: { id: articleId },
-      data: updateArticleDto,
+      data,
       include: { author: { select: { id: true, name: true } } },
     });
     this.logger.log(`Updated article with ID ${articleId}`);

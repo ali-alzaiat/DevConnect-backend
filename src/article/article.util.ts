@@ -18,5 +18,6 @@ export function mapArticleToDTO(
       : { name: 'Unknown', id: 0 },
     createdAt: article.createdAt,
     updatedAt: article.updatedAt,
+    seriesId: article.seriesId ?? null,
   };
 }
