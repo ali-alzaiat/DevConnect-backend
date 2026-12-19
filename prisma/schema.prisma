@@ -39,6 +39,7 @@ model User {
   tasks       Task[]
 
   passwordResetTokens PasswordResetToken[]
+  bookmarks           Bookmark[]
 }
 
 // Single-use password reset tokens. Only a SHA-256 hash of the token is stored,
@@ -82,6 +83,8 @@ model Article {
 
   // Who can find and open it; permission rows still grant access to private items
   visibility Visibility @default(PRIVATE)
+
+  bookmarks Bookmark[]
 
   // Serves list queries that pull in everyone's public items
   @@index([visibility, createdAt])
@@ -158,6 +161,8 @@ model Snippet {
 
   // Who can find and open it; permission rows still grant access to private items
   visibility Visibility @default(PRIVATE)
+
+  bookmarks Bookmark[]
 
   // Serves list queries that pull in everyone's public items
   @@index([visibility, createdAt])
@@ -265,4 +270,25 @@ model SnippetPermission {
   snippet Snippet @relation(fields: [snippetId], references: [id], onDelete: Cascade)
 
   @@unique([userId, snippetId])
+}
+
+// A user's saved article or snippet (reading list). Exactly one of articleId
+// and snippetId is set; the item's own row deletion removes the bookmark.
+model Bookmark {
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now())
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  articleId Int?
+  article   Article? @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  snippetId Int?
+  snippet   Snippet? @relation(fields: [snippetId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, articleId])
+  @@unique([userId, snippetId])
+  // Serves the reading list, newest first
+  @@index([userId, createdAt])
 }
