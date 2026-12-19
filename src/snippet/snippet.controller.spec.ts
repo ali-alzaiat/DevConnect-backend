@@ -10,6 +10,7 @@ describe('SnippetController', () => {
     createSnippet: jest.fn(),
     updateSnippet: jest.fn(),
     deleteSnippet: jest.fn(),
+    forkSnippet: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -27,5 +28,13 @@ describe('SnippetController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  it('forks a snippet as the signed-in user', async () => {
+    mockSnippetService.forkSnippet.mockResolvedValue({ id: 20 });
+    await expect(
+      controller.forkSnippet(7, { userId: 1, email: 'a@b.c' }),
+    ).resolves.toEqual({ id: 20 });
+    expect(mockSnippetService.forkSnippet).toHaveBeenCalledWith(7, 1);
   });
 });
