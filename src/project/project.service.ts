@@ -18,6 +18,8 @@ import { ProjectResponseDto } from './dto/project-response.dto';
 import { ProjectListingFilter } from 'src/types/project-list-filters';
 import { ItemPermission } from 'src/types/item-permission';
 import { PermissionLevel, Prisma } from '@prisma/client';
+import { TaskStatusEnum } from './entities/task.entity';
+import { syncTaskCompletion } from './task-completion';
 import {
   ListScope,
   detailAccessFilter,
@@ -77,6 +79,8 @@ export class ProjectService {
               description: task.description,
               dueDate: task.dueDate,
               status: task.status,
+              completedAt:
+                task.status === TaskStatusEnum.DONE ? new Date() : null,
             })) || [],
         },
         owner: { connect: { id: user.userId } },
@@ -311,6 +315,7 @@ export class ProjectService {
             })),
           });
         }
+        await syncTaskCompletion(tx, id);
       }
 
       return tx.project.findUnique({
