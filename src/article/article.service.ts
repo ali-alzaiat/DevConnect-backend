@@ -1,14 +1,16 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Inject,
   Injectable,
   Logger,
   LoggerService,
   NotFoundException,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { PrismaService } from 'src/common/prisma/prisma.service';
 import ArticleResponseDto from './dto/article-response.dto';
-import { mapArticleToDTO } from './article.util';
+import { ArticleWithAuthor, mapArticleToDTO } from './article.util';
 import { createArticleDto } from './dto/create-article.dto';
 import { PermissionLevel, Prisma } from '@prisma/client';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
@@ -22,7 +24,23 @@ import {
   detailAccessFilter,
   listAccessFilter,
 } from 'src/common/visibility/visibility';
-import { connectOrCreateTags, normalizeTag } from 'src/common/tags/tags';
+import {
+  MAX_TAGS_PER_ARTICLE,
+  connectOrCreateTags,
+  normalizeTag,
+} from 'src/common/tags/tags';
+import { StorageService } from 'src/common/storage/storage.service';
+import { detectImageType } from 'src/common/storage/image-type';
+import { readingTimeMinutes } from './reading-time';
+
+/** Largest cover image accepted, in bytes */
+export const MAX_COVER_BYTES = 5 * 1024 * 1024;
+
+/** The parts of a multer upload this service reads */
+export interface UploadedImage {
+  buffer: Buffer;
+  size: number;
+}
 
 /** Relations every article response needs */
 const ARTICLE_INCLUDE = {
@@ -36,7 +54,12 @@ export class ArticleService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private storage: StorageService,
   ) {}
+
+  private toDTO(article: ArticleWithAuthor): ArticleResponseDto {
+    return mapArticleToDTO(article, (key) => this.storage.urlFor(key));
+  }
 
   private async getArticleVersion(): Promise<number> {
     const v = await this.cacheManager.get('article_version');
@@ -126,7 +149,7 @@ export class ArticleService {
       this.prisma.article.count({ where }),
     ]);
 
-    const data = articles.map(mapArticleToDTO);
+    const data = articles.map((article) => this.toDTO(article));
     const totalPages = Math.ceil(total / limit);
 
     const res: PaginatedResponseDto<ArticleResponseDto> = {
@@ -222,7 +245,7 @@ export class ArticleService {
       : article.authorId === userId
         ? 'OWNER'
         : ((article.permissions[0]?.level as ItemPermission) ?? 'VIEW');
-    return { ...mapArticleToDTO(article), permission };
+    return { ...this.toDTO(article), permission };
   }
 
   async createArticle(
@@ -236,10 +259,16 @@ export class ArticleService {
         title: article.title,
         description: article.description,
         content: article.content,
+        readingTimeMinutes: readingTimeMinutes(article.content),
         visibility: article.visibility,
         author: { connect: { id: user.userId } },
         ...(article.tags && {
-          tags: { connectOrCreate: connectOrCreateTags(article.tags) },
+          tags: {
+            connectOrCreate: connectOrCreateTags(
+              article.tags,
+              MAX_TAGS_PER_ARTICLE,
+            ),
+          },
         }),
       },
       include: ARTICLE_INCLUDE,
@@ -251,7 +280,7 @@ export class ArticleService {
 
     await this.invalidateArticlesCache();
 
-    return mapArticleToDTO(newArticle);
+    return this.toDTO(newArticle);
   }
 
   async updateArticle(
@@ -280,16 +309,95 @@ export class ArticleService {
       where: { id: articleId },
       data: {
         ...fields,
+        ...(fields.content !== undefined && {
+          readingTimeMinutes: readingTimeMinutes(fields.content),
+        }),
         // A tags list replaces the article's tags; leaving it out keeps them
         ...(tags && {
-          tags: { set: [], connectOrCreate: connectOrCreateTags(tags) },
+          tags: {
+            set: [],
+            connectOrCreate: connectOrCreateTags(tags, MAX_TAGS_PER_ARTICLE),
+          },
         }),
       },
       include: ARTICLE_INCLUDE,
     });
     this.logger.log(`Updated article with ID ${articleId}`);
     await this.invalidateArticlesCache();
-    return mapArticleToDTO(updatedArticle);
+    return this.toDTO(updatedArticle);
+  }
+
+  /**
+   * Replaces the article's cover image. The file is checked by its bytes,
+   * stored under a new random key, and the old file is removed afterwards.
+   */
+  async setCoverImage(
+    articleId: number,
+    file: UploadedImage | undefined,
+    userId: number,
+  ): Promise<ArticleResponseDto> {
+    const article = await this.prisma.article.findUnique({
+      where: { id: articleId },
+      select: { coverImageKey: true },
+    });
+    if (!article) {
+      throw new NotFoundException(`Article with ID ${articleId} not found`);
+    }
+    await this.assertCanModify(articleId, userId);
+
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('Choose an image to upload');
+    }
+    if (file.size > MAX_COVER_BYTES) {
+      throw new PayloadTooLargeException('The image must be 5 MB or smaller');
+    }
+    const type = detectImageType(file.buffer);
+    if (!type) {
+      throw new BadRequestException(
+        'The cover must be a PNG, JPEG or WebP image',
+      );
+    }
+
+    const key = await this.storage.saveImage('covers', file.buffer, type);
+    let updated: ArticleWithAuthor;
+    try {
+      updated = await this.prisma.article.update({
+        where: { id: articleId },
+        data: { coverImageKey: key },
+        include: ARTICLE_INCLUDE,
+      });
+    } catch (error) {
+      await this.storage.remove(key);
+      throw error;
+    }
+    await this.storage.remove(article.coverImageKey);
+    this.logger.log(`Set cover image of article ${articleId}`);
+    await this.invalidateArticlesCache();
+    return this.toDTO(updated);
+  }
+
+  async removeCoverImage(
+    articleId: number,
+    userId: number,
+  ): Promise<ArticleResponseDto> {
+    const article = await this.prisma.article.findUnique({
+      where: { id: articleId },
+      select: { coverImageKey: true },
+    });
+    if (!article) {
+      throw new NotFoundException(`Article with ID ${articleId} not found`);
+    }
+    await this.assertCanModify(articleId, userId);
+
+    const updated = await this.prisma.article.update({
+      where: { id: articleId },
+      data: { coverImageKey: null },
+      include: ARTICLE_INCLUDE,
+    });
+    await this.storage.remove(article.coverImageKey);
+    this.logger.log(`Removed cover image of article ${articleId}`);
+    await this.invalidateArticlesCache();
+    return this.toDTO(updated);
   }
 
   async deleteArticle(id: number, userId: number): Promise<void> {
@@ -306,6 +414,7 @@ export class ArticleService {
     await this.prisma.article.delete({
       where: { id },
     });
+    await this.storage.remove(article.coverImageKey);
     this.logger.log(`Deleted article with ID ${id}`);
     await this.invalidateArticlesCache();
   }

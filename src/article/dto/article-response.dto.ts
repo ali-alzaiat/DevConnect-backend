@@ -33,6 +33,24 @@ export default class ArticleResponseDto {
   @ApiProperty({ type: String, isArray: true })
   tags: string[];
 
+  @IsString()
+  @IsOptional()
+  @ApiProperty({
+    required: false,
+    example: '/v1/files/covers/0b9d3f0e-7c1a-4d8e-9a43-5f2b1c6d7e8f.webp',
+    description:
+      'Cover image address: a full URL when files are served from a public bucket, otherwise a path on this API',
+  })
+  coverImageUrl?: string;
+
+  @IsNumber()
+  @ApiProperty({
+    example: 6,
+    description:
+      'Estimated minutes to read, calculated when the article is saved',
+  })
+  readingTimeMinutes: number;
+
   @IsObject()
   @ApiProperty()
   author: { name: string; id: number };

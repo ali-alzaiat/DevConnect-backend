@@ -6,8 +6,12 @@ export type ArticleWithAuthor = Article & {
   tags: Pick<Tag, 'name'>[];
 };
 
+/**
+ * @param coverUrl turns a stored cover key into an address clients can load
+ */
 export function mapArticleToDTO(
   article: ArticleWithAuthor,
+  coverUrl: (key: string) => string,
 ): ArticleResponseDto {
   return {
     id: article.id,
@@ -15,6 +19,10 @@ export function mapArticleToDTO(
     description: article.description ?? undefined,
     content: article.content,
     tags: article.tags.map((tag) => tag.name),
+    coverImageUrl: article.coverImageKey
+      ? coverUrl(article.coverImageKey)
+      : undefined,
+    readingTimeMinutes: article.readingTimeMinutes,
     author: article.author
       ? { name: article.author.name, id: article.author.id }
       : { name: 'Unknown', id: 0 },
