@@ -39,6 +39,9 @@ model User {
   tasks       Task[]
 
   passwordResetTokens PasswordResetToken[]
+
+  articleReactions ArticleReaction[]
+  snippetReactions SnippetReaction[]
 }
 
 // Single-use password reset tokens. Only a SHA-256 hash of the token is stored,
@@ -79,6 +82,8 @@ model Article {
 
   // Permissions
   permissions ArticlePermission[]
+
+  reactions ArticleReaction[]
 
   // Who can find and open it; permission rows still grant access to private items
   visibility Visibility @default(PRIVATE)
@@ -156,6 +161,8 @@ model Snippet {
   // Permissions
   permissions SnippetPermission[]
 
+  reactions SnippetReaction[]
+
   // Who can find and open it; permission rows still grant access to private items
   visibility Visibility @default(PRIVATE)
 
@@ -220,6 +227,59 @@ enum Visibility {
   PUBLIC
   UNLISTED
   PRIVATE
+}
+
+/// The fixed set of reactions; each user can add each one once per item
+enum ReactionType {
+  LIKE
+  INSIGHTFUL
+  FIRE
+}
+
+// One row per (item, user, reaction). The composite key makes adding a
+// reaction idempotent; the item-first order serves per-item counts.
+model ArticleReaction {
+  articleId Int
+  userId    Int
+  type      ReactionType
+  createdAt DateTime     @default(now())
+
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([articleId, userId, type])
+  @@index([userId])
+}
+
+model SnippetReaction {
+  snippetId Int
+  userId    Int
+  type      ReactionType
+  createdAt DateTime     @default(now())
+
+  snippet Snippet @relation(fields: [snippetId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([snippetId, userId, type])
+  @@index([userId])
+}
+
+enum ReactionTarget {
+  ARTICLE
+  SNIPPET
+}
+
+// Remembers that an author was already told about a reaction, so removing and
+// adding it again never notifies twice. Kept when the reaction is removed;
+// targetId has no foreign key because it points at either table.
+model ReactionNotice {
+  targetType ReactionTarget
+  targetId   Int
+  userId     Int
+  type       ReactionType
+  createdAt  DateTime       @default(now())
+
+  @@id([targetType, targetId, userId, type])
 }
 
 enum PermissionLevel {

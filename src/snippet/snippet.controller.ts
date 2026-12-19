@@ -12,6 +12,8 @@ import {
   ParseIntPipe,
 } from '@nestjs/common';
 import { SnippetService } from './snippet.service';
+import { ReactionTarget } from '@prisma/client';
+import { ReactionService } from 'src/reaction/reaction.service';
 import { ListScope } from 'src/common/visibility/visibility';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import SnippetResponseDTO from './dto/snippet-response.dto';
@@ -25,7 +27,10 @@ import { ApiPaginatedResponse } from 'src/common/decorators/ApiPaginatedResponse
 @ApiTags('Snippets')
 @Controller('snippet')
 export class SnippetController {
-  constructor(private snippetService: SnippetService) {}
+  constructor(
+    private snippetService: SnippetService,
+    private reactionService: ReactionService,
+  ) {}
 
   @Get()
   @HttpCode(200)
@@ -55,13 +60,23 @@ export class SnippetController {
     @Query('scope', new ParseEnumPipe(ListScope, { optional: true }))
     scope?: ListScope,
   ): Promise<PaginatedResponseDto<SnippetResponseDTO>> {
-    return await this.snippetService.getAllSnippets(
+    const result = await this.snippetService.getAllSnippets(
       page,
       limit,
       q,
       user.userId,
       scope,
     );
+    // Counts are added after the (cached) list so reacting never has to
+    // invalidate everyone's list cache
+    return {
+      ...result,
+      data: await this.reactionService.attach(
+        ReactionTarget.SNIPPET,
+        result.data,
+        user.userId,
+      ),
+    };
   }
 
   @Get(':id')
@@ -69,11 +84,17 @@ export class SnippetController {
   @ApiOperation({ summary: 'Get a snippet by ID' })
   @ApiResponse({ status: 200, type: SnippetResponseDTO })
   @ApiResponse({ status: 404, description: 'Snippet not found' })
-  getSnippetById(
+  async getSnippetById(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: UserEntity,
   ): Promise<SnippetResponseDTO> {
-    return this.snippetService.getSnippetById(id, user.userId);
+    const snippet = await this.snippetService.getSnippetById(id, user.userId);
+    const [withSnippetReactions] = await this.reactionService.attach(
+      ReactionTarget.SNIPPET,
+      [snippet],
+      user.userId,
+    );
+    return withSnippetReactions;
   }
 
   @Post()
