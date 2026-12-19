@@ -39,6 +39,7 @@ model User {
   tasks       Task[]
 
   passwordResetTokens PasswordResetToken[]
+  comments            Comment[]
 }
 
 // Single-use password reset tokens. Only a SHA-256 hash of the token is stored,
@@ -79,6 +80,7 @@ model Article {
 
   // Permissions
   permissions ArticlePermission[]
+  comments    Comment[]
 
   // Who can find and open it; permission rows still grant access to private items
   visibility Visibility @default(PRIVATE)
@@ -155,6 +157,7 @@ model Snippet {
 
   // Permissions
   permissions SnippetPermission[]
+  comments    Comment[]
 
   // Who can find and open it; permission rows still grant access to private items
   visibility Visibility @default(PRIVATE)
@@ -212,6 +215,39 @@ model Message {
   // (chatId, id) serves message paging; (chatId, createdAt) serves unread counts
   @@index([chatId, id])
   @@index([chatId, createdAt])
+}
+
+// A comment on an article or a snippet. Exactly one of articleId/snippetId is
+// set (a new target, such as tasks, adds its own nullable column). Replies go
+// one level deep: parentId always points at a top-level comment.
+model Comment {
+  id        Int       @id @default(autoincrement())
+  body      String    @db.Text
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  editedAt  DateTime?
+  // A deleted comment that still has replies keeps its row with an empty body
+  // so the thread stays readable; one without replies is removed outright
+  deletedAt DateTime?
+
+  authorId Int?
+  author   User? @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  articleId Int?
+  article   Article? @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  snippetId Int?
+  snippet   Snippet? @relation(fields: [snippetId], references: [id], onDelete: Cascade)
+
+  parentId Int?
+  parent   Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  replies  Comment[] @relation("CommentReplies")
+
+  // Each serves "top-level comments of X, by date"; (parentId, createdAt)
+  // serves a thread's replies
+  @@index([articleId, parentId, createdAt])
+  @@index([snippetId, parentId, createdAt])
+  @@index([parentId, createdAt])
+  @@index([authorId])
 }
 
 /// PUBLIC: listed for every signed-in user. UNLISTED: opens for anyone with
