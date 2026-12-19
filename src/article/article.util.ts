@@ -17,6 +17,9 @@ export function mapArticleToDTO(
       ? { name: article.author.name, id: article.author.id }
       : { name: 'Unknown', id: 0 },
     visibility: article.visibility,
+    status: article.status,
+    publishAt: article.publishAt,
+    publishedAt: article.publishedAt,
     createdAt: article.createdAt,
     updatedAt: article.updatedAt,
   };

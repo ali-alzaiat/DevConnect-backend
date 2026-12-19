@@ -83,8 +83,18 @@ model Article {
   // Who can find and open it; permission rows still grant access to private items
   visibility Visibility @default(PRIVATE)
 
+  // Drafts and scheduled articles are seen by their author only
+  status      ArticleStatus @default(PUBLISHED)
+  // When a SCHEDULED article goes live; null for other statuses
+  publishAt   DateTime?
+  // When it last went live; lists of published articles sort by it
+  publishedAt DateTime?
+
   // Serves list queries that pull in everyone's public items
   @@index([visibility, createdAt])
+  // Serves the published feed and the scheduled-publish job
+  @@index([status, publishedAt])
+  @@index([status, publishAt])
 }
 
 model Project {
@@ -220,6 +230,14 @@ enum Visibility {
   PUBLIC
   UNLISTED
   PRIVATE
+}
+
+/// DRAFT: only the author sees it. SCHEDULED: only the author sees it until
+/// publishAt, when a job publishes it. PUBLISHED: visibility rules apply.
+enum ArticleStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHED
 }
 
 enum PermissionLevel {

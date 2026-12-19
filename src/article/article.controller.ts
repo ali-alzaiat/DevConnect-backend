@@ -15,6 +15,7 @@ import { ArticleService } from './article.service';
 import { createArticleDto } from './dto/create-article.dto';
 import ArticleResponseDto from './dto/article-response.dto';
 import { ListScope } from 'src/common/visibility/visibility';
+import { ArticleStatus } from '@prisma/client';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { updateArticleDto } from './dto/update-article.dto';
 import { CurrentUser } from 'src/auth/decorator/current-user.decorator';
@@ -46,6 +47,14 @@ export class ArticleController {
     description:
       'all (default): yours, shared with you and everyone public. mine: yours and shared with you only',
   })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: ArticleStatus,
+    enumName: 'ArticleStatus',
+    description:
+      'PUBLISHED (default), newest first. DRAFT (last edited first) and SCHEDULED (soonest first) list only your own',
+  })
   @ApiPaginatedResponse(ArticleResponseDto)
   async getAllArticles(
     @Query('page') page: number = 1,
@@ -54,6 +63,8 @@ export class ArticleController {
     @Query('q') q?: string,
     @Query('scope', new ParseEnumPipe(ListScope, { optional: true }))
     scope?: ListScope,
+    @Query('status', new ParseEnumPipe(ArticleStatus, { optional: true }))
+    status?: ArticleStatus,
   ): Promise<PaginatedResponseDto<ArticleResponseDto>> {
     return await this.articleService.getAllArticles(
       page,
@@ -61,6 +72,7 @@ export class ArticleController {
       q,
       user.userId,
       scope,
+      status,
     );
   }
 
